@@ -3,6 +3,23 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  mixBackgroundSoundIntoWav,
+  sanitizeBackgroundSound,
+  type BackgroundSoundType,
+} from './server/audioMixer';
+import {
+  mintDeveloperApiKey,
+  revokeDeveloperApiKey,
+  verifyDeveloperApiKey,
+  verifyFirebaseIdToken,
+} from './server/apiKeys';
+import {
+  buildDeterministicFallbackScript,
+  generateScriptWithFreeFallback,
+  synthesizeDialogueWithFreeFallback,
+  synthesizeSpeechWithFreeFallback,
+} from './server/fallbackProviders';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,6 +73,8 @@ interface SynthesizeBody {
   category?: string;
   deliveryStyle?: 'natural' | 'documentary' | 'broadcast' | 'storytelling';
   stability?: number;
+  backgroundSound?: BackgroundSoundType;
+  backgroundVolume?: number;
   style?: string;
   targetMinutes?: number;
 }
@@ -65,17 +84,20 @@ interface DialogueTurn {
   line: string;
 }
 
-function cleanPlainTextForSpeech(input: string): string {
-  return input
+function cleanPlainTextForSpeech(input: string, preserveVocalTags = false): string {
+  const withoutBlocks = input
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/https?:\/\/\S+/g, '')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_~>-]{1,3}/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/^#{1,6}\s+/gm, '');
+
+  const cleaned = preserveVocalTags
+    ? withoutBlocks.replace(/[*_~]+/g, ' ')
+    : withoutBlocks.replace(/[*_~>-]{1,3}/g, ' ');
+
+  return cleaned.replace(/\s+/g, ' ').trim();
 }
 
 function deriveFallbackTitle(text: string): string {
@@ -175,13 +197,137 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
+async function generateTextWithFallback(params: {
+  systemInstruction?: string;
+  prompt: string;
+  fallbackSource: string;
+  fallbackMode: 'briefing' | 'verbatim' | 'dialogue';
+  approxWords: number;
+}): Promise<string> {
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      const res = await ai.interactions.create({
+        model: 'gemini-helium',
+        ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+        input: params.prompt,
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+      });
+      if (res.output_text?.trim()) {
+        return res.output_text;
+      }
+    } catch (err) {
+      console.warn('Gemini text failed, falling back to free internet API:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  const freeText = await generateScriptWithFreeFallback(
+    params.systemInstruction || 'You are a concise studio voiceover script editor.',
+    params.prompt
+  );
+  if (freeText) {
+    return freeText;
+  }
+
+  return buildDeterministicFallbackScript(
+    params.fallbackSource,
+    params.fallbackMode,
+    params.approxWords
+  );
+}
+
+async function synthesizeSoloAudioWithFallback(params: {
+  text: string;
+  style: string;
+  language: string;
+  voice: string;
+}): Promise<string> {
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      const ttsInteraction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: params.text,
+            annotations: [{ type: 'speech_metadata', style: params.style }],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ language: params.language, voice: params.voice }],
+        },
+        store: false,
+      });
+      if (ttsInteraction.output_audio?.data) {
+        return ttsInteraction.output_audio.data;
+      }
+    } catch (err) {
+      console.warn('Gemini solo TTS failed, falling back to free internet TTS:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  return synthesizeSpeechWithFreeFallback(params.text, params.language, params.voice);
+}
+
+async function synthesizeDialogueAudioWithFallback(params: {
+  turns: DialogueTurn[];
+  language: string;
+  voice: string;
+  secondaryVoice: string;
+}): Promise<string> {
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      const ttsInteraction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-tts',
+        input: params.turns.map((turn) => ({
+          type: 'text' as const,
+          text: `${turn.speaker}: ${turn.line}`,
+          annotations: [
+            {
+              type: 'speech_metadata' as const,
+              speaker: turn.speaker,
+              style:
+                turn.speaker === 'Elena'
+                  ? 'Crisp, insightful lead host'
+                  : 'Warm, curious co-host',
+            },
+          ],
+        })),
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: {
+            speakers: [
+              { speaker: 'Elena', voice: params.voice },
+              { speaker: 'Marcus', voice: params.secondaryVoice },
+            ],
+          },
+        },
+        store: false,
+      });
+      if (ttsInteraction.output_audio?.data) {
+        return ttsInteraction.output_audio.data;
+      }
+    } catch (err) {
+      console.warn('Gemini dialogue TTS failed, falling back to free internet TTS:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  return synthesizeDialogueWithFreeFallback(
+    params.turns,
+    params.language,
+    params.voice,
+    params.secondaryVoice
+  );
+}
+
 async function runBriefingPipeline(
   body: SynthesizeBody,
   onProgress?: (step: number, label: string, detail: string) => void
 ) {
   const rawText = typeof body.sourceText === 'string' ? body.sourceText.trim() : '';
-  if (rawText.length < 20) {
-    throw Object.assign(new Error('Please paste at least 20 characters of an article or notes.'), {
+  if (rawText.length < 5) {
+    throw Object.assign(new Error('Please enter at least 5 characters of text or script.'), {
       statusCode: 400,
     });
   }
@@ -198,8 +344,10 @@ async function runBriefingPipeline(
   const languageName = LANGUAGE_NAMES[language];
   const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'Notes';
   const targetMinutes = Math.min(5, Math.max(1, Number(body.targetMinutes || 2)));
+  const backgroundSound = sanitizeBackgroundSound(body.backgroundSound);
+  const backgroundVolume = Math.min(45, Math.max(5, Number(body.backgroundVolume ?? 18)));
   const deliveryMap: Record<string, string> = {
-    natural: 'Natural, balanced, warm studio briefing narrator',
+    natural: 'Natural, balanced, warm studio voiceover narrator',
     documentary: 'Calm, authoritative documentary narrator with measured pacing',
     broadcast: 'Crisp, upbeat broadcast anchor with clear articulation',
     storytelling: 'Expressive, engaging storyteller with dynamic phrasing',
@@ -227,127 +375,96 @@ async function runBriefingPipeline(
   let dialogueTurns: DialogueTurn[] = [];
   let audioBase64 = '';
 
-  onProgress?.(1, 'Analyzing content', `Preparing source text for ${languageName}...`);
+  onProgress?.(1, 'Analyzing content', `Preparing script for ${languageName}...`);
 
   if (mode === 'verbatim') {
-    const cleaned = cleanPlainTextForSpeech(trimmedSource).slice(0, 3600);
+    const cleaned = cleanPlainTextForSpeech(trimmedSource, true).slice(0, 3600);
     scriptText = cleaned;
 
     // If non-English selected, briefly translate/adapt verbatim prose into target language
     if (!language.startsWith('en-')) {
       onProgress?.(2, 'Translating prose', `Adapting text into natural ${languageName}...`);
-      const transRes = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: `Translate and adapt the following text into natural spoken ${languageName} while preserving all details. Output exact tags:\nTITLE: <title in ${languageName}>\nSUMMARY: <1-sentence summary in ${languageName}>\nTAKEAWAYS:\n- <point 1 in ${languageName}>\n- <point 2 in ${languageName}>\nSCRIPT:\n<full translated spoken text in ${languageName}>\n\nTEXT:\n${cleaned}`,
-        generation_config: { thinking_level: 'minimal' },
-        store: false,
+      const transText = await generateTextWithFallback({
+        prompt: `Translate and adapt the following text into natural spoken ${languageName} while preserving all details. Output exact tags:\nTITLE: <title in ${languageName}>\nSUMMARY: <1-sentence summary in ${languageName}>\nTAKEAWAYS:\n- <point 1 in ${languageName}>\n- <point 2 in ${languageName}>\nSCRIPT:\n<full translated spoken text in ${languageName}>\n\nTEXT:\n${cleaned}`,
+        fallbackSource: cleaned,
+        fallbackMode: 'verbatim',
+        approxWords: 220,
       });
-      const parsed = parseTaggedSections(transRes.output_text || '');
+      const parsed = parseTaggedSections(transText);
       finalTitle = providedTitle || parsed.title || finalTitle;
       summary = parsed.summary;
       keyTakeaways = parsed.takeaways;
-      scriptText = cleanPlainTextForSpeech(parsed.body || cleaned);
+      scriptText = cleanPlainTextForSpeech(parsed.body || cleaned, true);
 
       onProgress?.(3, 'Generating voice audio', `Synthesizing ${voice} speech in ${languageName}...`);
-      const ttsRes = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: scriptText,
-            annotations: [{ type: 'speech_metadata', style }],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [{ language, voice }],
-        },
-        store: false,
+      audioBase64 = await synthesizeSoloAudioWithFallback({
+        text: scriptText,
+        style,
+        language,
+        voice,
       });
-      audioBase64 = ttsRes.output_audio?.data || '';
     } else {
       onProgress?.(2, 'Extracting notes & synthesizing', `Generating ${voice} audio in ${languageName}...`);
-      const [metaRes, ttsRes] = await Promise.all([
-        ai.interactions
-          .create({
-            model: 'gemini-helium',
-            input: `Extract a short title, a 1-sentence summary, and up to 3 takeaways in ${languageName} using exact labels:\nTITLE: <title>\nSUMMARY: <summary>\nTAKEAWAYS:\n- <point 1>\n- <point 2>\n\nTEXT:\n${cleaned.slice(0, 4000)}`,
-            generation_config: { thinking_level: 'minimal' },
-            store: false,
-          })
-          .catch(() => null),
-        audioAi.interactions.create({
-          model: 'gemini-3.8-flash-lite-tts',
-          input: [
-            {
-              type: 'text',
-              text: cleaned,
-              annotations: [{ type: 'speech_metadata', style }],
-            },
-          ],
-          response_format: { type: 'audio' },
-          generation_config: {
-            speech_config: [{ language, voice }],
-          },
-          store: false,
+      const [metaText, soloAudio] = await Promise.all([
+        generateTextWithFallback({
+          prompt: `Extract a short title, a 1-sentence summary, and up to 3 takeaways in ${languageName} using exact labels:\nTITLE: <title>\nSUMMARY: <summary>\nTAKEAWAYS:\n- <point 1>\n- <point 2>\n\nTEXT:\n${cleaned.slice(0, 4000)}`,
+          fallbackSource: cleaned,
+          fallbackMode: 'verbatim',
+          approxWords: 150,
+        }).catch(() => ''),
+        synthesizeSoloAudioWithFallback({
+          text: cleaned,
+          style,
+          language,
+          voice,
         }),
       ]);
 
-      if (metaRes?.output_text) {
-        const parsed = parseTaggedSections(metaRes.output_text);
+      if (metaText) {
+        const parsed = parseTaggedSections(metaText);
         finalTitle = providedTitle || parsed.title || finalTitle;
         summary = parsed.summary;
         keyTakeaways = parsed.takeaways;
       }
       onProgress?.(3, 'Finalizing audio stream', 'Encoding studio WAV buffer...');
-      audioBase64 = ttsRes.output_audio?.data || '';
+      audioBase64 = soloAudio;
     }
   } else if (mode === 'briefing') {
     const approxWords = Math.min(420, targetMinutes * 125);
     onProgress?.(2, 'Writing spoken script', `Crafting ${targetMinutes}-min ${languageName} briefing...`);
-    const scriptInteraction = await ai.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: `Adapt articles and research notes into natural spoken audio briefings in ${languageName}. Write clean conversational prose meant to be heard: no markdown, no URLs, smooth transitions.`,
-      input: `Adapt the source below into a ~${approxWords}-word single-narrator spoken briefing in ${languageName}. Output using this exact format:\nTITLE: <3 to 8 word title in ${languageName}>\nSUMMARY: <one sentence summary in ${languageName}>\nTAKEAWAYS:\n- <takeaway 1 in ${languageName}>\n- <takeaway 2 in ${languageName}>\n- <takeaway 3 in ${languageName}>\nSCRIPT:\n<the full spoken narration prose in ${languageName}>\n\nSOURCE:\n${trimmedSource}`,
-      generation_config: { thinking_level: 'minimal' },
-      store: false,
+    const scriptOutput = await generateTextWithFallback({
+      systemInstruction: `Adapt articles and research notes into natural spoken audio briefings in ${languageName}. Write clean conversational prose meant to be heard: no markdown, no URLs, smooth transitions.`,
+      prompt: `Adapt the source below into a ~${approxWords}-word single-narrator spoken briefing in ${languageName}. Output using this exact format:\nTITLE: <3 to 8 word title in ${languageName}>\nSUMMARY: <one sentence summary in ${languageName}>\nTAKEAWAYS:\n- <takeaway 1 in ${languageName}>\n- <takeaway 2 in ${languageName}>\n- <takeaway 3 in ${languageName}>\nSCRIPT:\n<the full spoken narration prose in ${languageName}>\n\nSOURCE:\n${trimmedSource}`,
+      fallbackSource: trimmedSource,
+      fallbackMode: 'briefing',
+      approxWords,
     });
 
-    const parsed = parseTaggedSections(scriptInteraction.output_text || '');
+    const parsed = parseTaggedSections(scriptOutput);
     finalTitle = providedTitle || parsed.title || finalTitle;
     summary = parsed.summary;
     keyTakeaways = parsed.takeaways;
     scriptText = cleanPlainTextForSpeech(parsed.body || trimmedSource.slice(0, 2000));
 
     onProgress?.(3, 'Generating voice audio', `Synthesizing ${voice} narration (${languageName})...`);
-    const ttsInteraction = await audioAi.interactions.create({
-      model: 'gemini-3.8-flash-lite-tts',
-      input: [
-        {
-          type: 'text',
-          text: scriptText,
-          annotations: [{ type: 'speech_metadata', style }],
-        },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [{ language, voice }],
-      },
-      store: false,
+    audioBase64 = await synthesizeSoloAudioWithFallback({
+      text: scriptText,
+      style,
+      language,
+      voice,
     });
-    audioBase64 = ttsInteraction.output_audio?.data || '';
   } else {
     const approxWords = Math.min(420, targetMinutes * 130);
     onProgress?.(2, 'Writing two-host dialogue', `Scripting Elena & Marcus in ${languageName}...`);
-    const dialogueInteraction = await ai.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: `Turn articles and research notes into a crisp two-host audio briefing in ${languageName} between Elena and Marcus. Keep speaker labels literally "Elena:" and "Marcus:". Use natural spoken turns with occasional conversational markers like |yeah| or <breath> where natural. No markdown or URLs.`,
-      input: `Adapt the source below into a ~${approxWords}-word two-host briefing (6 to 10 alternating turns) in ${languageName}. Output using this exact format:\nTITLE: <3 to 8 word title in ${languageName}>\nSUMMARY: <one sentence summary in ${languageName}>\nTAKEAWAYS:\n- <takeaway 1 in ${languageName}>\n- <takeaway 2 in ${languageName}>\nDIALOGUE:\nElena: <line in ${languageName}>\nMarcus: <line in ${languageName}>\n\nSOURCE:\n${trimmedSource}`,
-      generation_config: { thinking_level: 'minimal' },
-      store: false,
+    const dialogueOutput = await generateTextWithFallback({
+      systemInstruction: `Turn articles and research notes into a crisp two-host audio briefing in ${languageName} between Elena and Marcus. Keep speaker labels literally "Elena:" and "Marcus:". Use natural spoken turns with occasional conversational markers like |yeah| or <breath> where natural. No markdown or URLs.`,
+      prompt: `Adapt the source below into a ~${approxWords}-word two-host briefing (6 to 10 alternating turns) in ${languageName}. Output using this exact format:\nTITLE: <3 to 8 word title in ${languageName}>\nSUMMARY: <one sentence summary in ${languageName}>\nTAKEAWAYS:\n- <takeaway 1 in ${languageName}>\n- <takeaway 2 in ${languageName}>\nDIALOGUE:\nElena: <line in ${languageName}>\nMarcus: <line in ${languageName}>\n\nSOURCE:\n${trimmedSource}`,
+      fallbackSource: trimmedSource,
+      fallbackMode: 'dialogue',
+      approxWords,
     });
 
-    const parsed = parseTaggedSections(dialogueInteraction.output_text || '');
+    const parsed = parseTaggedSections(dialogueOutput);
     finalTitle = providedTitle || parsed.title || finalTitle;
     summary = parsed.summary;
     keyTakeaways = parsed.takeaways;
@@ -365,40 +482,22 @@ async function runBriefingPipeline(
       'Synthesizing studio podcast',
       `Recording ${voice} & ${secondaryVoice} (${languageName})...`
     );
-    const ttsInteraction = await audioAi.interactions.create({
-      model: 'gemini-3.8-flash-tts',
-      input: dialogueTurns.map((turn) => ({
-        type: 'text' as const,
-        text: `${turn.speaker}: ${turn.line}`,
-        annotations: [
-          {
-            type: 'speech_metadata' as const,
-            speaker: turn.speaker,
-            style:
-              turn.speaker === 'Elena'
-                ? 'Crisp, insightful lead host'
-                : 'Warm, curious co-host',
-          },
-        ],
-      })),
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: {
-          speakers: [
-            { speaker: 'Elena', voice },
-            { speaker: 'Marcus', voice: secondaryVoice },
-          ],
-        },
-      },
-      store: false,
+    audioBase64 = await synthesizeDialogueAudioWithFallback({
+      turns: dialogueTurns,
+      language,
+      voice,
+      secondaryVoice,
     });
-    audioBase64 = ttsInteraction.output_audio?.data || '';
   }
 
   if (!audioBase64) {
     throw Object.assign(new Error('Gemini TTS returned no audio payload. Please retry.'), {
       statusCode: 502,
     });
+  }
+
+  if (backgroundSound !== 'none') {
+    audioBase64 = mixBackgroundSoundIntoWav(audioBase64, backgroundSound, backgroundVolume);
   }
 
   const wavBuffer = Buffer.from(audioBase64, 'base64');
@@ -415,6 +514,8 @@ async function runBriefingPipeline(
     secondaryVoice: mode === 'dialogue' ? secondaryVoice : undefined,
     language,
     category,
+    backgroundSound,
+    backgroundVolume,
     audioBase64,
     mimeType: 'audio/wav',
     durationSec,
@@ -457,6 +558,7 @@ async function startServer() {
       { path: '/playlist', priority: '0.8', changefreq: 'weekly' },
       { path: '/offline', priority: '0.7', changefreq: 'weekly' },
       { path: '/export', priority: '0.7', changefreq: 'weekly' },
+      { path: '/api-access', priority: '0.8', changefreq: 'weekly' },
       { path: '/privacy', priority: '0.5', changefreq: 'monthly' },
     ];
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes
@@ -469,51 +571,45 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+      freeFallbacksEnabled: true,
+    });
   });
 
   app.post('/api/voice/preview', async (req, res) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(500).json({ error: 'GEMINI_API_KEY is not configured.' });
-        return;
-      }
       const voice = req.body?.voice && VALID_VOICES.has(req.body.voice) ? req.body.voice : 'Kore';
       const language =
         req.body?.language && LANGUAGE_NAMES[req.body.language] ? req.body.language : 'en-US';
       const deliveryStyle =
         typeof req.body?.deliveryStyle === 'string' ? req.body.deliveryStyle : 'natural';
-      const cacheKey = `${voice}:${language}:${deliveryStyle}`;
+      const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
+      const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
+      const baseCacheKey = `${voice}:${language}:${deliveryStyle}`;
 
-      const cached = voicePreviewCache.get(cacheKey);
-      if (cached) {
-        res.json({ audioBase64: cached, mimeType: 'audio/wav' });
-        return;
+      let rawVoiceBase64 = voicePreviewCache.get(baseCacheKey);
+      if (!rawVoiceBase64) {
+        const line = PREVIEW_LINES[language] || PREVIEW_LINES['en-US'];
+        rawVoiceBase64 = await synthesizeSoloAudioWithFallback({
+          text: line,
+          style: `${deliveryStyle} studio voice audition`,
+          language,
+          voice,
+        });
+        if (!rawVoiceBase64) {
+          res.status(502).json({ error: 'Voice audition audio unavailable.' });
+          return;
+        }
+        voicePreviewCache.set(baseCacheKey, rawVoiceBase64);
       }
 
-      const line = PREVIEW_LINES[language] || PREVIEW_LINES['en-US'];
-      const ttsRes = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: line,
-            annotations: [{ type: 'speech_metadata', style: `${deliveryStyle} studio voice audition` }],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [{ language, voice }],
-        },
-        store: false,
-      });
+      const audioBase64 =
+        backgroundSound !== 'none'
+          ? mixBackgroundSoundIntoWav(rawVoiceBase64, backgroundSound, backgroundVolume)
+          : rawVoiceBase64;
 
-      const audioBase64 = ttsRes.output_audio?.data || '';
-      if (!audioBase64) {
-        res.status(502).json({ error: 'Voice audition audio unavailable.' });
-        return;
-      }
-      voicePreviewCache.set(cacheKey, audioBase64);
       res.json({ audioBase64, mimeType: 'audio/wav' });
     } catch (err) {
       const formatted = formatGeminiError(err);
@@ -521,14 +617,150 @@ async function startServer() {
     }
   });
 
-  app.post('/api/briefing/synthesize', async (req, res) => {
+  // =========================================================================
+  // Developer API Key Issuance & Public VocalWave Voiceover API v1
+  // =========================================================================
+
+  app.post('/api/developer/keys', async (req, res) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(500).json({
-          error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets.',
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!idToken) {
+        res.status(401).json({ error: 'Sign in with Google first to create a VocalWave API key.' });
+        return;
+      }
+
+      const verifiedUser = await verifyFirebaseIdToken(idToken);
+      const keyName = typeof req.body?.name === 'string' ? req.body.name : 'Production Voiceover Key';
+      const issued = mintDeveloperApiKey(verifiedUser.uid, keyName);
+      res.status(201).json({
+        id: issued.id,
+        ownerId: issued.ownerId,
+        name: issued.name,
+        keyPrefix: issued.keyPrefix,
+        keyHash: issued.keyHash,
+        apiKey: issued.apiKey,
+        revoked: false,
+        createdAt: issued.createdAt,
+        updatedAt: issued.updatedAt,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to issue developer API key.';
+      res.status(401).json({ error: msg });
+    }
+  });
+
+  app.post('/api/developer/keys/:id/revoke', async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!idToken) {
+        res.status(401).json({ error: 'Authentication required to revoke API keys.' });
+        return;
+      }
+
+      const verifiedUser = await verifyFirebaseIdToken(idToken);
+      const keyId = typeof req.params.id === 'string' ? req.params.id.slice(0, 80) : '';
+      const revoked = revokeDeveloperApiKey(keyId, verifiedUser.uid);
+      if (!revoked) {
+        res.status(403).json({ error: 'Not authorized to revoke this API key.' });
+        return;
+      }
+      res.json({ ok: true, id: keyId, revoked: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to revoke API key.';
+      res.status(401).json({ error: msg });
+    }
+  });
+
+  app.get('/api/v1/voices', (_req, res) => {
+    res.json({
+      voices: Array.from(VALID_VOICES),
+      languages: Object.entries(LANGUAGE_NAMES).map(([code, name]) => ({ code, name })),
+      deliveryStyles: ['natural', 'documentary', 'broadcast', 'storytelling'],
+      modes: ['verbatim', 'briefing', 'dialogue'],
+      backgroundSounds: ['none', 'studio-pad', 'rain', 'cafe', 'lofi-pulse', 'vinyl'],
+    });
+  });
+
+  app.post('/api/v1/speech', async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const headerKey =
+        typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+      const apiKey = bearerKey || headerKey;
+
+      const verifiedKey = verifyDeveloperApiKey(apiKey);
+      if (!verifiedKey) {
+        res.status(401).json({
+          error:
+            'Invalid or missing VocalWave API key. Generate a key at /api-access and pass it via Authorization: Bearer vw_live_... or x-api-key.',
         });
         return;
       }
+
+      const textInput =
+        typeof req.body?.text === 'string'
+          ? req.body.text
+          : typeof req.body?.sourceText === 'string'
+            ? req.body.sourceText
+            : '';
+
+      if (textInput.trim().length < 5) {
+        res.status(400).json({ error: 'Provide a "text" field with at least 5 characters.' });
+        return;
+      }
+
+      const format = req.body?.format === 'wav' ? 'wav' : 'json';
+      const result = await runBriefingPipeline({
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        sourceText: textInput.slice(0, 15000),
+        mode:
+          req.body?.mode === 'briefing' || req.body?.mode === 'dialogue'
+            ? req.body.mode
+            : 'verbatim',
+        voice: req.body?.voice,
+        secondaryVoice: req.body?.secondaryVoice,
+        language: req.body?.language,
+        category: typeof req.body?.category === 'string' ? req.body.category : 'Notes',
+        deliveryStyle: req.body?.deliveryStyle,
+        stability: req.body?.stability,
+        backgroundSound: req.body?.backgroundSound,
+        backgroundVolume: req.body?.backgroundVolume,
+        targetMinutes: req.body?.targetMinutes,
+      });
+
+      if (format === 'wav') {
+        const wavBuffer = Buffer.from(result.audioBase64, 'base64');
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Content-Disposition', 'inline; filename="vocalwave-speech.wav"');
+        res.setHeader('X-VocalWave-Duration', String(result.durationSec));
+        res.send(wavBuffer);
+        return;
+      }
+
+      res.json({
+        voice: result.voice,
+        language: result.language,
+        mode: result.mode,
+        backgroundSound: result.backgroundSound,
+        backgroundVolume: result.backgroundVolume,
+        durationSec: result.durationSec,
+        byteLength: result.byteLength,
+        mimeType: result.mimeType,
+        scriptText: result.scriptText,
+        audioBase64: result.audioBase64,
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      const code = (err as { statusCode?: number })?.statusCode || formatted.status;
+      res.status(code).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/briefing/synthesize', async (req, res) => {
+    try {
       const result = await runBriefingPipeline(req.body as SynthesizeBody);
       res.json(result);
     } catch (err) {
@@ -540,12 +772,6 @@ async function startServer() {
   });
 
   app.post('/api/briefing/synthesize-stream', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({
-        error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets.',
-      });
-      return;
-    }
 
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

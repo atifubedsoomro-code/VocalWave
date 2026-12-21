@@ -5,11 +5,13 @@ import {
   Check,
   Eraser,
   Loader2,
+  Music2,
   Play,
   Square,
   X,
 } from 'lucide-react';
 import {
+  BACKGROUND_SOUND_OPTIONS,
   CATEGORY_OPTIONS,
   DELIVERY_STYLE_OPTIONS,
   LANGUAGE_OPTIONS,
@@ -17,6 +19,7 @@ import {
 } from '../data/presets';
 import { base64ToWavBlob } from '../lib/offlineDb';
 import type {
+  BackgroundSound,
   BriefingCategory,
   BriefingMode,
   DeliveryStyle,
@@ -41,6 +44,8 @@ export interface ComposeRequest {
   category: BriefingCategory;
   deliveryStyle: DeliveryStyle;
   stability: number;
+  backgroundSound: BackgroundSound;
+  backgroundVolume: number;
   targetMinutes: number;
 }
 
@@ -79,8 +84,8 @@ interface BriefingComposerProps {
 type ComposerStep = '1' | '2' | '3';
 
 const MODE_OPTIONS = [
+  { value: 'verbatim', label: 'Voiceover / Script' },
   { value: 'briefing', label: 'Quick Summary' },
-  { value: 'verbatim', label: 'Read Full Text' },
   { value: 'dialogue', label: 'Two-Host' },
 ] as const;
 
@@ -113,6 +118,8 @@ export function BriefingComposer({
   const [sourceText, setSourceText] = useState('');
   const [deliveryStyle, setDeliveryStyle] = useState<DeliveryStyle>('natural');
   const [stability, setStability] = useState<number>(65);
+  const [backgroundSound, setBackgroundSound] = useState<BackgroundSound>('none');
+  const [backgroundVolume, setBackgroundVolume] = useState<number>(18);
   const [resetKey, setResetKey] = useState(0);
 
   // Voice audition preview playback state
@@ -147,7 +154,13 @@ export function BriefingComposer({
       const res = await fetch('/api/voice/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voice: targetVoice, language, deliveryStyle }),
+        body: JSON.stringify({
+          voice: targetVoice,
+          language,
+          deliveryStyle,
+          backgroundSound,
+          backgroundVolume,
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: 'Voice audition unavailable.' }));
@@ -185,7 +198,7 @@ export function BriefingComposer({
   }, [sourceText]);
 
   const estimatedReadMin = Math.max(1, Math.round(wordCount / 160));
-  const hasValidContent = trimmedLength >= 20;
+  const hasValidContent = trimmedLength >= 5;
   const canGenerate = hasValidContent && !generationState.isGenerating;
 
   const secondarySelectOptions = useMemo(
@@ -216,12 +229,23 @@ export function BriefingComposer({
     []
   );
 
+  const backgroundSelectOptions = useMemo(
+    () =>
+      BACKGROUND_SOUND_OPTIONS.map((b) => ({
+        value: b.value,
+        label: `${b.label} — ${b.description}`,
+      })),
+    []
+  );
+
   const activeLanguageLabel =
     LANGUAGE_OPTIONS.find((l) => l.value === language)?.label ?? language;
   const activeModeLabel =
     MODE_OPTIONS.find((m) => m.value === mode)?.label ?? mode;
   const activeDeliveryLabel =
     DELIVERY_STYLE_OPTIONS.find((d) => d.value === deliveryStyle)?.label ?? deliveryStyle;
+  const activeBackgroundLabel =
+    BACKGROUND_SOUND_OPTIONS.find((b) => b.value === backgroundSound)?.label ?? 'None';
 
   const handleClear = () => {
     stopPreview();
@@ -234,7 +258,7 @@ export function BriefingComposer({
   const handleAction = async () => {
     if (!hasValidContent) {
       setStep('1');
-      throw new Error('Please paste at least 20 characters before creating audio.');
+      throw new Error('Please enter at least 5 characters before creating audio.');
     }
     stopPreview();
     await onGenerate({
@@ -247,6 +271,8 @@ export function BriefingComposer({
       category,
       deliveryStyle,
       stability,
+      backgroundSound,
+      backgroundVolume,
       targetMinutes,
     });
   };
@@ -254,7 +280,7 @@ export function BriefingComposer({
   return (
     <section
       id="studio-section"
-      aria-label="Create audio briefing"
+      aria-label="Create speech and voiceover audio"
       className="flex flex-1 flex-col gap-4 rounded-2xl border border-white/12 cadence-card p-4 sm:p-5"
     >
       {/* Header & Stepper */}
@@ -262,14 +288,14 @@ export function BriefingComposer({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-sm sm:text-base font-semibold tracking-tight text-white">
-              Speech & Briefing Studio
+              Voiceover &amp; Briefing Studio
             </h2>
             <p className="text-xs text-zinc-400">
               {step === '1'
-                ? 'Step 1 of 3 — Paste your source text and pick a language.'
+                ? 'Step 1 of 3 — Enter a voiceover script, article, or notes.'
                 : step === '2'
-                  ? 'Step 2 of 3 — Audition voices, style, and stability.'
-                  : 'Step 3 of 3 — Review your settings and generate audio.'}
+                  ? 'Step 2 of 3 — Audition voices, style, and optional background sound.'
+                  : 'Step 3 of 3 — Review your mix settings and create audio.'}
             </p>
           </div>
 
@@ -299,8 +325,8 @@ export function BriefingComposer({
             highlightClassName="bg-white text-black"
             className="bg-zinc-900/90 border border-white/12"
             options={[
-              { value: '1', label: '1. Content' },
-              { value: '2', label: '2. Voice & Studio', disabled: !hasValidContent },
+              { value: '1', label: '1. Script / Text' },
+              { value: '2', label: '2. Voice & Mix', disabled: !hasValidContent },
               { value: '3', label: '3. Create Audio', disabled: !hasValidContent },
             ]}
           />
@@ -316,7 +342,7 @@ export function BriefingComposer({
             className="w-full bg-zinc-900 text-white border border-white/15"
             value={title}
             onValueChange={setTitle}
-            placeholder="Title (optional — generated automatically if blank)"
+            placeholder="Project or track title (optional)"
             clearLabel="Clear title"
           />
 
@@ -325,19 +351,19 @@ export function BriefingComposer({
               value={sourceText}
               onChange={(e) => setSourceText(e.target.value)}
               maxLength={35000}
-              placeholder="Start typing or paste any article, newsletter, research paper, or notes (minimum 20 characters)..."
-              aria-label="Article or notes text"
+              placeholder="Write a voiceover script, YouTube narration, game dialogue, or paste any article (supports <breath>, <laugh>, or natural punctuation)..."
+              aria-label="Script or article text"
               className="cadence-scroll h-full min-h-[180px] w-full flex-1 resize-y rounded-2xl border border-white/12 bg-black px-3.5 py-3 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 outline-none focus-visible:ring-2 focus-visible:ring-white/40"
             />
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[11px] text-zinc-500">
               <span className="tabular-nums">
                 {sourceText.length.toLocaleString()} / 35,000 chars · {wordCount.toLocaleString()} words
-                {wordCount > 0 ? ` · ~${estimatedReadMin} min read` : ''}
+                {wordCount > 0 ? ` · ~${estimatedReadMin} min` : ''}
               </span>
               <span>
                 {hasValidContent
-                  ? 'Ready for next step'
-                  : `${Math.max(0, 20 - trimmedLength)} more characters needed`}
+                  ? 'Ready for Voice & Mix'
+                  : `${Math.max(0, 5 - trimmedLength)} more characters needed`}
               </span>
             </div>
           </div>
@@ -374,21 +400,21 @@ export function BriefingComposer({
               iconPosition="end"
               onClick={() => setStep('2')}
             >
-              Next: Voice & Studio
+              Next: Voice &amp; Mix
             </GlassButton>
           </div>
         </div>
       )}
 
-      {/* STEP 2: ElevenLabs-style Voice Audition, Style, Stability & Format */}
+      {/* STEP 2: Voice Audition, Style, Stability & Optional Background Sound */}
       {step === '2' && (
         <div className="flex flex-1 flex-col gap-4">
           {/* Format & Target Duration */}
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-zinc-300">Narration Format</span>
+              <span className="text-xs font-medium text-zinc-300">Output Mode</span>
               <GlassTabs
-                aria-label="Narration style"
+                aria-label="Output mode"
                 size="sm"
                 value={mode}
                 onValueChange={(v) => onModeChange(v as BriefingMode)}
@@ -416,12 +442,12 @@ export function BriefingComposer({
 
           {/* Voice Library Cards with Live Audition Preview */}
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-zinc-300">
                 {mode === 'dialogue' ? 'Lead Host Voice (Elena)' : 'Studio Voice'}
               </span>
               <span className="font-mono text-[11px] text-zinc-500">
-                Click Preview to hear {activeLanguageLabel}
+                Preview includes selected style &amp; ambience
               </span>
             </div>
 
@@ -498,8 +524,8 @@ export function BriefingComposer({
             />
           )}
 
-          {/* Voice Delivery Style & Stability Slider (ElevenLabs-style Voice Settings) */}
-          <div className="rounded-2xl border border-white/10 bg-black/70 p-3.5 space-y-3">
+          {/* Voice Settings + Optional Background Ambience */}
+          <div className="rounded-2xl border border-white/10 bg-black/70 p-3.5 space-y-3.5">
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-zinc-300">Delivery Style</span>
               <div className="overflow-x-auto">
@@ -535,6 +561,52 @@ export function BriefingComposer({
                 theme="dark"
               />
             </div>
+
+            {/* Optional Background Sound */}
+            <div className="border-t border-white/10 pt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                  <Music2 className="size-3.5 text-zinc-400" />
+                  <span>Background Sound (Optional)</span>
+                </span>
+                <span className="font-mono text-[11px] text-zinc-500">
+                  {backgroundSound === 'none' ? 'Off · Pure voice' : `Mixed at ${backgroundVolume}%`}
+                </span>
+              </div>
+
+              <GlassSelect
+                label=""
+                value={backgroundSound}
+                onValueChange={(v) => {
+                  if (v) setBackgroundSound(v as BackgroundSound);
+                }}
+                options={backgroundSelectOptions}
+                className="!w-full"
+              />
+
+              {backgroundSound !== 'none' && (
+                <div className="flex flex-col gap-1 [&>div]:!max-w-none">
+                  <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <span>Background Ambience Level</span>
+                    <span className="font-mono font-medium tabular-nums text-zinc-200">
+                      {backgroundVolume}%
+                    </span>
+                  </div>
+                  <RangeSlider
+                    label=""
+                    min={5}
+                    max={45}
+                    step={1}
+                    value={backgroundVolume}
+                    onChange={setBackgroundVolume}
+                    size="sm"
+                    color="#ffffff"
+                    showValue={false}
+                    theme="dark"
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
@@ -560,7 +632,7 @@ export function BriefingComposer({
                 setStep('3');
               }}
             >
-              Next: Review & Create
+              Next: Review &amp; Create
             </GlassButton>
           </div>
         </div>
@@ -573,26 +645,33 @@ export function BriefingComposer({
             <div className="flex items-center justify-between gap-3">
               <span className="text-zinc-500">Title</span>
               <span className="font-medium text-white truncate max-w-[65%]">
-                {title.trim() || 'Auto-generated from text'}
+                {title.trim() || 'Auto-generated from script'}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-zinc-500">Source</span>
+              <span className="text-zinc-500">Script / Source</span>
               <span className="font-mono text-zinc-200 tabular-nums">
                 {wordCount.toLocaleString()} words · {category}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-zinc-500">Language & Format</span>
+              <span className="text-zinc-500">Language &amp; Mode</span>
               <span className="font-mono text-zinc-200">
                 {activeLanguageLabel} · {activeModeLabel}
                 {mode !== 'verbatim' ? ` (${targetMinutes} min)` : ''}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-zinc-500">Voice & Style</span>
+              <span className="text-zinc-500">Voice &amp; Style</span>
               <span className="font-mono text-zinc-200">
                 {mode === 'dialogue' ? `${voice} & ${secondaryVoice}` : voice} · {activeDeliveryLabel} ({stability}%)
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-zinc-500">Background Sound</span>
+              <span className="font-mono text-zinc-200">
+                {activeBackgroundLabel}
+                {backgroundSound !== 'none' ? ` (${backgroundVolume}%)` : ''}
               </span>
             </div>
           </div>
@@ -605,10 +684,10 @@ export function BriefingComposer({
               <div className="mb-2.5 flex items-center justify-between gap-3">
                 <span className="font-display text-xs font-semibold text-white">
                   {generationState.isGenerating
-                    ? 'Creating Your Audio Briefing'
+                    ? 'Creating Your Audio'
                     : generationState.errorMessage
                       ? 'Generation Paused'
-                      : 'Briefing Complete'}
+                      : 'Audio Ready'}
                 </span>
 
                 {generationState.isGenerating ? (

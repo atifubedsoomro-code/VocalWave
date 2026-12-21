@@ -1,4 +1,5 @@
 import type {
+  BackgroundSound,
   BriefingCategory,
   DeliveryStyle,
   GeminiVoice,
@@ -33,6 +34,19 @@ export const DELIVERY_STYLE_OPTIONS: { value: DeliveryStyle; label: string }[] =
   { value: 'documentary', label: 'Documentary' },
   { value: 'broadcast', label: 'Broadcast' },
   { value: 'storytelling', label: 'Storytelling' },
+];
+
+export const BACKGROUND_SOUND_OPTIONS: {
+  value: BackgroundSound;
+  label: string;
+  description: string;
+}[] = [
+  { value: 'none', label: 'None (Pure Voice)', description: 'Clean studio speech with zero background' },
+  { value: 'studio-pad', label: 'Warm Studio Pad', description: 'Soft ambient chord pad for voiceovers & ads' },
+  { value: 'rain', label: 'Soft Rain', description: 'Gentle acoustic rain bed for stories & focus' },
+  { value: 'cafe', label: 'Coffeehouse Ambience', description: 'Subtle warm room hush behind speech' },
+  { value: 'lofi-pulse', label: 'Minimal Pulse', description: 'Calm atmospheric pulse for tech & YouTube' },
+  { value: 'vinyl', label: 'Warm Vinyl', description: 'Cozy analog tape & vinyl crackle texture' },
 ];
 
 export const REFERRAL_OPTIONS = [

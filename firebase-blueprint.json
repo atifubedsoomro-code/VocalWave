@@ -61,6 +61,22 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "ownerId", "name", "tracks", "totalDurationSec", "totalBytes", "createdAt", "updatedAt"]
+    },
+    "DeveloperApiKey": {
+      "title": "DeveloperApiKey",
+      "description": "User-issued VocalWave Developer API key metadata (stores masked prefix and SHA-256 hash, never plaintext secrets).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "keyPrefix": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "keyHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "name", "keyPrefix", "keyHash", "revoked", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -71,6 +87,10 @@
     "/users/{userId}/playlists/{playlistId}": {
       "schema": { "$ref": "#/entities/SavedPlaylist" },
       "description": "Private user-saved playlist metadata owned by userId."
+    },
+    "/users/{userId}/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/DeveloperApiKey" },
+      "description": "Private developer API key metadata owned by userId."
     }
   }
 }

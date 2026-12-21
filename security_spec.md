@@ -1,8 +1,8 @@
-# Cadence Security Specification
+# VocalWave Security Specification
 
 ## Access Model
 - Authentication: Firebase Authentication (Google Sign-In via `signInWithPopup`).
-- Multi-tenancy: Strict per-user isolation under `/users/{userId}` and `/users/{userId}/playlists/{playlistId}`.
+- Multi-tenancy: Strict per-user isolation under `/users/{userId}`, `/users/{userId}/playlists/{playlistId}`, and `/users/{userId}/apiKeys/{keyId}`.
 - Default Posture: Deny all read and write access unless explicitly permitted (`match /{document=**} { allow read, write: if false; }`).
 
 ## Entity Access Matrix
@@ -18,8 +18,14 @@
    - `update`: Allowed only when `isOwner(userId)`, immutable fields (`id`, `ownerId`, `createdAt`) unchanged, and updated payload passes schema/bounds validation.
    - `delete`: Allowed only when `isOwner(userId)`.
 
+3. `/users/{userId}/apiKeys/{keyId}` (`DeveloperApiKey`)
+   - `get`, `list`: Allowed only when `isOwner(userId)`.
+   - `create`: Allowed only when `isOwner(userId)`, `ownerId == userId`, `id == keyId`, `isValidId(keyId)`, `name` 1..80 chars, `keyPrefix` 4..24 chars, `keyHash` 16..128 chars, `revoked == false`.
+   - `update`: Allowed only when `isOwner(userId)`, immutable fields (`id`, `ownerId`, `keyPrefix`, `keyHash`, `createdAt`) unchanged, allowing only revocation or rename within bounds.
+   - `delete`: Allowed only when `isOwner(userId)`.
+
 ## Invariants
-- Never allow unauthenticated reads or writes on user documents or playlists.
+- Never allow unauthenticated reads or writes on user documents, playlists, or API key records.
 - Never allow cross-tenant reads, updates, or ownership transfer (`ownerId` / `uid` immutable).
 - Enforce bounded list sizes (`tracks.size() <= 25`) and string lengths to protect Firestore document size and quota limits.
-- Heavy audio WAV binary buffers stay exclusively in browser IndexedDB (never stored inside Firestore documents).
+- Heavy audio WAV binary buffers stay exclusively in browser IndexedDB, and API key secrets are only displayed once upon creation (Firestore only persists key prefix + SHA-256 hash).

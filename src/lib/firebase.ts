@@ -19,6 +19,7 @@ import {
   orderBy,
   query,
   setDoc,
+  updateDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { UserPrefs } from './offlineDb';
@@ -26,6 +27,7 @@ import type {
   BriefingCategory,
   BriefingTrack,
   CookiePreferences,
+  DeveloperApiKeyRecord,
   GeminiVoice,
   LanguageCode,
   OnboardingState,
@@ -320,6 +322,72 @@ export async function deleteCloudPlaylist(uid: string, playlistId: string): Prom
   const path = `users/${uid}/playlists/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'playlists', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function getFirebaseIdToken(): Promise<string | null> {
+  const current = auth.currentUser;
+  if (!current) return null;
+  return current.getIdToken();
+}
+
+export async function saveCloudApiKey(
+  uid: string,
+  record: DeveloperApiKeyRecord
+): Promise<void> {
+  const safeId = clampString(record.id, 80).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const path = `users/${uid}/apiKeys/${safeId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'apiKeys', safeId), {
+      id: safeId,
+      ownerId: uid,
+      name: clampString(record.name || 'API Key', 80) || 'API Key',
+      keyPrefix: clampString(record.keyPrefix, 24),
+      keyHash: clampString(record.keyHash, 128),
+      revoked: false,
+      createdAt: Math.max(0, Number(record.createdAt) || Date.now()),
+      updatedAt: Math.max(0, Number(record.updatedAt) || Date.now()),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchCloudApiKeys(uid: string): Promise<DeveloperApiKeyRecord[]> {
+  const path = `users/${uid}/apiKeys`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'apiKeys'),
+      orderBy('createdAt', 'desc'),
+      limit(25)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as DeveloperApiKeyRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function revokeCloudApiKey(uid: string, keyId: string): Promise<void> {
+  const safeId = clampString(keyId, 80).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const path = `users/${uid}/apiKeys/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'apiKeys', safeId), {
+      revoked: true,
+      updatedAt: Date.now(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCloudApiKey(uid: string, keyId: string): Promise<void> {
+  const safeId = clampString(keyId, 80).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const path = `users/${uid}/apiKeys/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'apiKeys', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

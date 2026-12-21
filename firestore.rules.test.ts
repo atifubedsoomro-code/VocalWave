@@ -47,4 +47,26 @@ export const FIRESTORE_SECURITY_TEST_CASES = [
     operations: ['get', 'list', 'create', 'update', 'delete'],
     expected: 'ALLOW',
   },
+  {
+    name: 'Cross-user access blocked on /users/{uid}/apiKeys/{keyId}',
+    path: '/users/alice/apiKeys/key_1',
+    auth: { uid: 'bob' },
+    operations: ['get', 'list', 'create', 'update', 'delete'],
+    expected: 'DENY',
+  },
+  {
+    name: 'Owner cannot create pre-revoked key or modify keyHash/ownerId on update',
+    path: '/users/alice/apiKeys/key_1',
+    auth: { uid: 'alice' },
+    mutation: { keyHash: 'tampered_hash', ownerId: 'bob' },
+    operations: ['update'],
+    expected: 'DENY',
+  },
+  {
+    name: 'Owner can create, revoke, list, and delete own DeveloperApiKey metadata',
+    path: '/users/alice/apiKeys/key_1',
+    auth: { uid: 'alice' },
+    operations: ['get', 'list', 'create', 'update', 'delete'],
+    expected: 'ALLOW',
+  },
 ] as const;

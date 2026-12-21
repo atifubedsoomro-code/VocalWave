@@ -4,6 +4,25 @@ export type GeminiVoice = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type DeliveryStyle = 'natural' | 'documentary' | 'broadcast' | 'storytelling';
 
+export type BackgroundSound =
+  | 'none'
+  | 'studio-pad'
+  | 'rain'
+  | 'cafe'
+  | 'lofi-pulse'
+  | 'vinyl';
+
+export interface DeveloperApiKeyRecord {
+  id: string;
+  ownerId: string;
+  name: string;
+  keyPrefix: string;
+  keyHash: string;
+  revoked: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type BriefingCategory =
   | 'Tech & AI'
   | 'Research'
