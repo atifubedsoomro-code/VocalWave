@@ -1,0 +1,70 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    background-color: #000000;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Subtle WhatsApp-style monochrome audio icon wallpaper behind cards & windows */
+.cadence-wallpaper {
+  background-color: #000000;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.06)' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 38v-6a12 12 0 0 1 24 0v6'/%3E%3Crect x='19' y='37' width='5' height='10' rx='2'/%3E%3Crect x='44' y='37' width='5' height='10' rx='2'/%3E%3Cpath d='M94 28v12M100 22v24M106 26v16M112 30v8M118 24v20'/%3E%3Ccircle cx='152' cy='34' r='11'/%3E%3Cpolygon points='149,29 158,34 149,39'/%3E%3Crect x='34' y='88' width='8' height='15' rx='4' transform='rotate(-12 38 95)'/%3E%3Cpath d='M28 98a11 11 0 0 0 21 0M38 109v6'/%3E%3Cpath d='M80 96c5-8 11-8 16 0s11 8 16 0 11-8 16 0'/%3E%3Cpath d='M150 105V86l12-3v18'/%3E%3Ccircle cx='146' cy='106' r='3.5'/%3E%3Ccircle cx='158' cy='102' r='3.5'/%3E%3Cpath d='M24 148h8M28 144v8M88 152h6M91 149v6'/%3E%3Cpath d='M132 146l6-5v16l-6-5h-5v-6zM144 144a8 8 0 0 1 0 10M149 140a14 14 0 0 1 0 18'/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 180px 180px, 36px 36px, 36px 36px;
+}
+
+/* Clean dark card/window container distinct from textured background */
+.cadence-card {
+  background-color: #09090b;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+}
+
+.cadence-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cadence-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cadence-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+.cadence-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

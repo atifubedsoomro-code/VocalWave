@@ -1,0 +1,76 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user onboarding, cookie consent, preferences, and referral metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "onboardingCompleted": { "type": "boolean" },
+        "referralSource": { "type": "string" },
+        "referralDetail": { "type": "string" },
+        "preferredCategory": {
+          "type": "string",
+          "enum": ["Tech & AI", "Research", "Business", "Culture", "Notes"]
+        },
+        "cookies": {
+          "type": "object",
+          "properties": {
+            "essential": { "type": "boolean" },
+            "preferences": { "type": "boolean" },
+            "analytics": { "type": "boolean" },
+            "consentTimestamp": { "type": ["number", "null"] }
+          }
+        },
+        "prefs": {
+          "type": "object",
+          "properties": {
+            "theme": { "type": "string" },
+            "speed": { "type": "number" },
+            "voice": { "type": "string" },
+            "secondaryVoice": { "type": "string" },
+            "mode": { "type": "string" },
+            "language": { "type": "string" },
+            "category": { "type": "string" },
+            "targetMinutes": { "type": "number" }
+          }
+        },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "onboardingCompleted", "cookies", "prefs", "createdAt", "updatedAt"]
+    },
+    "SavedPlaylist": {
+      "title": "SavedPlaylist",
+      "description": "User-owned playlist metadata and track summaries synced to Firestore (audio WAV stays cached locally in IndexedDB).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "tracks": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "totalDurationSec": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "name", "tracks", "totalDurationSec", "totalBytes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings, first-time onboarding & cookie preferences."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/SavedPlaylist" },
+      "description": "Private user-saved playlist metadata owned by userId."
+    }
+  }
+}

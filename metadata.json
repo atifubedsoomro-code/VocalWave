@@ -1,0 +1,6 @@
+{
+  "name": "Cadence",
+  "description": "Commute audio-briefing studio that turns pasted long-form articles and research notes into natural Gemini-narrated audio playlists with Liquid Glass controls and offline queue management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
