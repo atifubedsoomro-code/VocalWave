@@ -7,7 +7,7 @@ import {
   LANGUAGE_OPTIONS,
   VOICE_CATALOG,
 } from '../data/presets';
-import { formatBytes, type UserPrefs } from '../lib/offlineDb';
+import { formatBytes, type PlayerLayout, type UserPrefs } from '../lib/offlineDb';
 import type {
   BackgroundSound,
   DeliveryStyle,
@@ -276,6 +276,34 @@ export function StudioSettingsPanel({
             aria-label="Default playback speed"
             className="w-full accent-white h-1.5"
           />
+        </div>
+
+        <div className="space-y-1.5 pt-0.5">
+          <span className="block text-[11px] text-[#a1a1aa]">Player Position</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { id: 'center', label: 'Bottom Center' },
+                { id: 'corner', label: 'Right Corner' },
+              ] as { id: PlayerLayout; label: string }[]
+            ).map((opt) => {
+              const active = (prefs.playerLayout || 'center') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdatePrefs({ playerLayout: opt.id })}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'border-white bg-white text-black'
+                      : 'border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-white/40 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

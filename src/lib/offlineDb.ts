@@ -24,6 +24,8 @@ const ONBOARDING_STORAGE_KEY = 'cadence_onboarding_v1';
 
 const memoryBlobCache = new Map<string, Blob>();
 
+export type PlayerLayout = 'center' | 'corner';
+
 export interface UserPrefs {
   theme: 'dark';
   speed: number;
@@ -39,6 +41,7 @@ export interface UserPrefs {
   backgroundSound: BackgroundSound;
   backgroundVolume: number;
   targetMinutes: number;
+  playerLayout: PlayerLayout;
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -56,6 +59,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   backgroundSound: 'none',
   backgroundVolume: 18,
   targetMinutes: 1,
+  playerLayout: 'center',
 };
 
 const DEFAULT_COOKIES: CookiePreferences = {

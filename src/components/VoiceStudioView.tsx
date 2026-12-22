@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   Check,
-  Film,
   Loader2,
   Mic,
   Pause,
@@ -17,6 +16,7 @@ import {
   Trash2,
   Users,
   Volume2,
+  VolumeX,
   Wand2,
 } from 'lucide-react';
 import {
@@ -42,8 +42,7 @@ import type {
   LanguageCode,
   PurposePresetId,
 } from '../types/briefing';
-import { HeroWaveformCanvas } from './HeroWaveformCanvas';
-import { InteractiveCtaButton, SplitActionButton } from './StudioButtons';
+import { SplitActionButton } from './StudioButtons';
 import { toast } from './liquid-glass/glass-toast';
 
 export interface StudioGeneratePayload {
@@ -71,9 +70,45 @@ interface VoiceStudioViewProps {
   playingDemoVoiceId: string | null;
   onPlayDemoVoice: (voiceId: GeminiVoice, demoUrl: string) => void;
   onGenerate: (payload: StudioGeneratePayload) => void;
-  onOpenVoiceovers: () => void;
-  onOpenVoicesCatalog: () => void;
 }
+
+type StepNumber = 1 | 2 | 3 | 4 | 5 | 6;
+
+const WIZARD_STEPS: { num: StepNumber; label: string; category: string; hint: string }[] = [
+  { num: 1, label: 'Project', category: 'Setup', hint: 'Name your file, pick solo or podcast format, and choose a preset.' },
+  { num: 2, label: 'Script', category: 'Content', hint: 'Write, paste, or polish your spoken script with natural pauses.' },
+  { num: 3, label: 'Voice', category: 'Casting', hint: 'Preview and assign your narrator voice and target language.' },
+  { num: 4, label: 'Tone', category: 'Style', hint: 'Choose the emotion and delivery style for this recording.' },
+  { num: 5, label: 'Ambience', category: 'Soundscape', hint: 'Keep pure voice or blend a subtle background sound bed.' },
+  { num: 6, label: 'Generate', category: 'Mastering', hint: 'Fine-tune stability, speed, and pitch, then review and generate.' },
+];
+
+const PRESET_GROUPS: { group: string; ids: PurposePresetId[] }[] = [
+  { group: 'Creator & Social', ids: ['youtube', 'commercial'] },
+  { group: 'Shows & Stories', ids: ['podcast', 'audiobook', 'dramatic'] },
+  { group: 'Learning & Info', ids: ['tutorial', 'news'] },
+];
+
+const LANGUAGE_GROUPS: { group: string; codes: LanguageCode[] }[] = [
+  { group: 'English', codes: ['en-US', 'en-GB'] },
+  { group: 'European', codes: ['es-ES', 'fr-FR', 'de-DE', 'pt-BR', 'it-IT', 'tr-TR'] },
+  { group: 'Asian & Middle East', codes: ['ja-JP', 'ko-KR', 'hi-IN', 'ar-XA'] },
+];
+
+const EMOTION_DESCRIPTIONS: Record<EmotionTag, string> = {
+  calm: 'Relaxed, steady warmth for podcasts and reflective reads.',
+  energetic: 'Bright, lifted momentum for hooks, intros, and reels.',
+  whisper: 'Intimate, close-mic hush for suspense and storytelling.',
+  urgent: 'Punchy, fast-moving focus for ads, trailers, and alerts.',
+  professional: 'Composed, trustworthy clarity for guides and briefings.',
+};
+
+const DELIVERY_DESCRIPTIONS: Record<DeliveryStyle, string> = {
+  natural: 'Balanced, everyday phrasing that sounds conversational.',
+  documentary: 'Deep, measured pacing suited for essays and film narration.',
+  broadcast: 'Crisp, articulate announcer projection for news and promos.',
+  storytelling: 'Dynamic rhythm and inflection that keeps listeners hooked.',
+};
 
 const DEFAULT_DIALOGUE_TURNS: DialogueTurn[] = [
   {
@@ -116,12 +151,6 @@ function parsePolishedDialogue(raw: string): DialogueTurn[] {
   return turns.length > 0 ? turns.slice(0, 16) : DEFAULT_DIALOGUE_TURNS;
 }
 
-const STEPS = [
-  { num: 1, title: 'Name & Preset', subtitle: 'File name, use case & mode' },
-  { num: 2, title: 'Insert Text', subtitle: 'Write, paste or polish script' },
-  { num: 3, title: 'Controls & Generate', subtitle: 'Voice, mix, pacing & render' },
-] as const;
-
 export function VoiceStudioView({
   initialVoiceId,
   userPrefs,
@@ -129,10 +158,8 @@ export function VoiceStudioView({
   playingDemoVoiceId,
   onPlayDemoVoice,
   onGenerate,
-  onOpenVoiceovers,
-  onOpenVoicesCatalog,
 }: VoiceStudioViewProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<StepNumber>(1);
   const [studioMode, setStudioMode] = useState<'solo' | 'dialogue'>('solo');
   const [purpose, setPurpose] = useState<PurposePresetId>('youtube');
   const [title, setTitle] = useState('');
@@ -150,10 +177,16 @@ export function VoiceStudioView({
     initialVoiceId || userPrefs?.voice || 'Kore'
   );
   const [secondaryVoiceId, setSecondaryVoiceId] = useState<GeminiVoice>(
-    userPrefs?.secondaryVoice && userPrefs.secondaryVoice !== (initialVoiceId || userPrefs?.voice || 'Kore')
+    userPrefs?.secondaryVoice &&
+      userPrefs.secondaryVoice !== (initialVoiceId || userPrefs?.voice || 'Kore')
       ? userPrefs.secondaryVoice
       : 'Puck'
   );
+  const [voiceFilter, setVoiceFilter] = useState<'All' | 'Female' | 'Male' | 'English' | 'Global'>(
+    'All'
+  );
+  const [castTarget, setCastTarget] = useState<'hostA' | 'hostB'>('hostA');
+
   const [language, setLanguage] = useState<LanguageCode>(userPrefs?.language || 'en-US');
   const [emotion, setEmotion] = useState<EmotionTag>(userPrefs?.emotion || 'energetic');
   const [deliveryStyle, setDeliveryStyle] = useState<DeliveryStyle>(
@@ -191,6 +224,14 @@ export function VoiceStudioView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectedVoice = VOICE_CATALOG.find((v) => v.id === voiceId) || VOICE_CATALOG[0];
   const selectedCoHost = VOICE_CATALOG.find((v) => v.id === secondaryVoiceId) || VOICE_CATALOG[2];
+  const selectedPreset = PURPOSE_PRESETS.find((p) => p.id === purpose) || PURPOSE_PRESETS[0];
+  const selectedLanguage = LANGUAGE_OPTIONS.find((l) => l.value === language) || LANGUAGE_OPTIONS[0];
+  const selectedBg =
+    BACKGROUND_SOUND_OPTIONS.find((b) => b.value === backgroundSound) ||
+    BACKGROUND_SOUND_OPTIONS[0];
+
+  const activeStepMeta = WIZARD_STEPS[step - 1];
+  const progressPct = Math.round((step / WIZARD_STEPS.length) * 100);
 
   const activeTextForStats =
     studioMode === 'dialogue'
@@ -204,6 +245,16 @@ export function VoiceStudioView({
     studioMode === 'dialogue'
       ? dialogueTurns.some((t) => t.line.trim().length >= 2)
       : scriptText.trim().length >= 2;
+
+  const filteredVoices = useMemo(() => {
+    return VOICE_CATALOG.filter((v) => {
+      if (voiceFilter === 'Female') return v.gender === 'Female';
+      if (voiceFilter === 'Male') return v.gender === 'Male';
+      if (voiceFilter === 'English') return v.languageCode.startsWith('en-');
+      if (voiceFilter === 'Global') return !v.languageCode.startsWith('en-');
+      return true;
+    });
+  }, [voiceFilter]);
 
   const applyPurposePreset = (presetId: PurposePresetId) => {
     setPurpose(presetId);
@@ -227,10 +278,9 @@ export function VoiceStudioView({
       toast.success('Loaded sample podcast dialogue');
       return;
     }
-    const preset = PURPOSE_PRESETS.find((p) => p.id === purpose) || PURPOSE_PRESETS[0];
     setPreviousScript(scriptText);
-    setScriptText(preset.sampleScript);
-    if (!title.trim()) setTitle(`${preset.category} Voiceover`);
+    setScriptText(selectedPreset.sampleScript);
+    if (!title.trim()) setTitle(`${selectedPreset.category} Voiceover`);
     toast.success('Loaded sample script');
   };
 
@@ -334,6 +384,21 @@ export function VoiceStudioView({
     });
   };
 
+  const handleAssignVoiceCard = (targetId: GeminiVoice, langCode: LanguageCode) => {
+    if (studioMode === 'dialogue' && castTarget === 'hostB') {
+      setSecondaryVoiceId(targetId);
+      toast.success(`Host B (Marcus) set to ${targetId}`);
+      return;
+    }
+    setVoiceId(targetId);
+    setLanguage(langCode);
+    toast.success(
+      studioMode === 'dialogue'
+        ? `Host A (Elena) set to ${targetId}`
+        : `Voice set to ${targetId}`
+    );
+  };
+
   const handleToggleBgDemo = async (targetSound: BackgroundSound) => {
     if (targetSound === 'none') {
       stopBackgroundSoundDemo();
@@ -357,19 +422,33 @@ export function VoiceStudioView({
     }
   };
 
+  const handleGoNext = () => {
+    if (step === 2 && !hasValidContent) {
+      toast.error('Add at least a short script before continuing');
+      return;
+    }
+    setStep((s) => (s < 6 ? ((s + 1) as StepNumber) : s));
+  };
+
+  const handleGoBack = () => {
+    setStep((s) => (s > 1 ? ((s - 1) as StepNumber) : s));
+  };
+
   const handleSubmit = () => {
-    if (!hasValidContent || isGenerating) return;
+    if (!hasValidContent || isGenerating) {
+      setStep(2);
+      toast.error('Add your script before generating');
+      return;
+    }
     stopBackgroundSoundDemo();
     setPlayingBgDemo(null);
 
-    const presetCategory =
-      PURPOSE_PRESETS.find((p) => p.id === purpose)?.category || 'Voiceover';
     const cleanTurns = dialogueTurns.filter((t) => t.line.trim().length > 0);
     const finalTitle =
       title.trim() ||
       (studioMode === 'dialogue'
         ? `${selectedVoice.name} & ${selectedCoHost.name} · Podcast`
-        : `${selectedVoice.name} · ${presetCategory}`);
+        : `${selectedVoice.name} · ${selectedPreset.category}`);
 
     onGenerate({
       mode: studioMode,
@@ -394,557 +473,664 @@ export function VoiceStudioView({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
-      {/* Section A: Compact Hero Header */}
-      <section className="vw-glass relative overflow-hidden rounded-2xl px-6 py-7 sm:px-8 sm:py-8">
-        <HeroWaveformCanvas active={isGenerating || Boolean(playingDemoVoiceId)} />
-        <div className="relative z-10 flex flex-col gap-3.5 max-w-2xl">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+      {/* Focused Header (No links to other tabs) */}
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1">
+          <p className="text-xs font-mono tabular-nums text-[#a1a1aa]">
+            Step {step} of {WIZARD_STEPS.length} · {activeStepMeta.category}
+          </p>
           <h1
-            className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white leading-[1.1]"
+            className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white"
             style={{ textWrap: 'balance' }}
           >
-            Create studio voices in three guided steps.
+            Voice Generator
           </h1>
-          <p className="text-xs sm:text-sm text-[#a1a1aa]">
-            Name your file, polish solo or two-host dialogue scripts, dial exact studio acoustics, and export real MP3 or WAV audio.
-          </p>
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <InteractiveCtaButton
-              label="Open Video Voiceovers"
-              hoverLabel="Launch Timeline"
-              icon={<Film className="size-3.5" />}
-              onClick={onOpenVoiceovers}
-            />
-            <SplitActionButton
-              variant="glass"
-              label="Browse All Voices"
-              icon={<ArrowRight className="size-4" />}
-              onClick={onOpenVoicesCatalog}
-            />
-          </div>
+          <p className="text-xs sm:text-sm text-[#a1a1aa]">{activeStepMeta.hint}</p>
         </div>
-      </section>
 
-      {/* Section B: Step-by-Step Voice Generator Studio */}
+        <div className="text-right font-mono tabular-nums text-xs text-[#a1a1aa]">
+          <span className="text-white font-medium">{progressPct}%</span> complete
+        </div>
+      </header>
+
+      {/* Main Categorized 6-Step Wizard Container */}
       <section
-        aria-label="Voice generator studio"
-        className="vw-glass rounded-2xl p-5 sm:p-6 space-y-6"
+        aria-label="Step-by-step voice generator"
+        className="vw-glass rounded-2xl overflow-hidden"
       >
-        {/* Interactive 3-Step Stepper */}
-        <nav aria-label="Creation steps" className="grid grid-cols-1 @md:grid-cols-3 gap-2">
-          {STEPS.map((s) => {
+        {/* Top Progress Rail */}
+        <div className="h-1 w-full bg-white/[0.06]">
+          <div
+            className="h-full bg-white transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        {/* Categorized 6-Step Navigation Bar */}
+        <nav
+          aria-label="Voice creation steps"
+          className="grid grid-cols-3 @md:grid-cols-6 border-b border-white/10"
+        >
+          {WIZARD_STEPS.map((s) => {
             const isActive = step === s.num;
-            const isCompleted = step > s.num;
+            const isDone = step > s.num;
             return (
               <button
                 key={s.num}
                 type="button"
                 onClick={() => setStep(s.num)}
-                className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all ${
+                className={`flex flex-col items-start gap-0.5 px-3.5 py-3 text-left transition-colors border-b-2 ${
                   isActive
-                    ? 'border-white bg-white text-black'
-                    : isCompleted
-                      ? 'border-white/30 bg-white/[0.06] text-white hover:border-white/55'
-                      : 'border-[#27272a] bg-[#09090b]/80 text-[#a1a1aa] hover:border-white/30 hover:text-white'
+                    ? 'border-white bg-white/[0.08] text-white'
+                    : isDone
+                      ? 'border-transparent bg-transparent text-zinc-200 hover:bg-white/[0.04]'
+                      : 'border-transparent bg-transparent text-[#a1a1aa] hover:text-white hover:bg-white/[0.03]'
                 }`}
               >
-                <span
-                  className={`flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold ${
-                    isActive
-                      ? 'bg-black text-white'
-                      : isCompleted
-                        ? 'bg-white text-black'
-                        : 'border border-white/25 text-zinc-300'
-                  }`}
-                >
-                  {isCompleted ? <Check className="size-3.5" /> : s.num}
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                  {isDone ? (
+                    <Check className="size-3 text-white" />
+                  ) : (
+                    <span className={isActive ? 'text-white' : 'text-zinc-500'}>0{s.num}</span>
+                  )}
+                  <span className="truncate">{s.category}</span>
                 </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-semibold truncate">{s.title}</span>
-                  <span
-                    className={`block text-[10px] truncate ${
-                      isActive ? 'text-black/70' : 'text-[#a1a1aa]'
-                    }`}
-                  >
-                    {s.subtitle}
-                  </span>
-                </span>
+                <span className="text-xs font-semibold truncate w-full">{s.label}</span>
               </button>
             );
           })}
         </nav>
 
-        {/* STEP 1: Name the File + Use Case Preset + Mode Toggle */}
-        {step === 1 && (
-          <div className="space-y-6 pt-1">
-            <div className="space-y-2">
-              <label
-                htmlFor="vw-file-name"
-                className="block text-xs font-medium text-white"
-              >
-                File Name
-              </label>
-              <input
-                id="vw-file-name"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Product Launch Hook, Episode 12 Intro..."
-                className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-3 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-white/50"
-              />
-              <p className="text-[11px] text-[#a1a1aa]">
-                Used for your Local Library entry and exported .mp3 / .wav filename.
-              </p>
-            </div>
-
-            {/* Format Mode Toggle: Solo Narration vs Two-Host Podcast Dialogue */}
-            <div className="space-y-2">
-              <span className="block text-xs font-medium text-white">Recording Format</span>
-              <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setStudioMode('solo')}
-                  className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-all ${
-                    studioMode === 'solo'
-                      ? 'border-white bg-white/[0.09] text-white'
-                      : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30'
-                  }`}
-                >
-                  <Mic className="size-4 mt-0.5 shrink-0" />
-                  <div>
-                    <p className="text-xs font-semibold text-white">Solo Narration</p>
-                    <p className="text-[11px] text-[#a1a1aa]">
-                      Single studio narrator with pause cues &amp; AI script polishing.
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setStudioMode('dialogue')}
-                  className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-all ${
-                    studioMode === 'dialogue'
-                      ? 'border-white bg-white/[0.09] text-white'
-                      : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30'
-                  }`}
-                >
-                  <Users className="size-4 mt-0.5 shrink-0" />
-                  <div>
-                    <p className="text-xs font-semibold text-white">Podcast Dialogue (2 Hosts)</p>
-                    <p className="text-[11px] text-[#a1a1aa]">
-                      Two-speaker show with Elena &amp; Marcus and per-host voice casting.
-                    </p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* Use Case Preset Grid */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-white">Use Case Preset</span>
-                <span className="text-[11px] text-[#a1a1aa]">
-                  Pre-tunes delivery, emotion, stability &amp; speed
-                </span>
+        {/* Active Step Content Area */}
+        <div className="p-5 sm:p-7 space-y-6">
+          {/* STEP 1: PROJECT & FORMAT */}
+          {step === 1 && (
+            <div className="space-y-7">
+              {/* Category: File Details */}
+              <div className="space-y-2">
+                <label htmlFor="vw-file-name" className="block text-sm font-semibold text-white">
+                  Name your file
+                </label>
+                <input
+                  id="vw-file-name"
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. YouTube Intro, Product Ad, Episode 04"
+                  className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-3 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-white/50"
+                />
+                <p className="text-xs text-[#a1a1aa]">
+                  Optional — if left blank, we will name it using your voice and preset.
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 @sm:grid-cols-2 @xl:grid-cols-4 gap-2">
-                {PURPOSE_PRESETS.map((preset) => {
-                  const active = purpose === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => applyPurposePreset(preset.id)}
-                      className={`rounded-xl border px-3.5 py-3 text-left transition-all ${
-                        active
-                          ? 'border-white bg-white text-black'
-                          : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
-                      }`}
-                    >
-                      <p className="text-xs font-semibold truncate">{preset.label}</p>
-                      <p
-                        className={`mt-1 text-[10px] font-mono ${
-                          active ? 'text-black/70' : 'text-[#a1a1aa]'
-                        }`}
-                      >
-                        {preset.deliveryStyle} · {preset.speed.toFixed(2)}x
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end border-t border-white/10 pt-4">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors"
-              >
-                Next: Insert Text
-                <ArrowRight className="size-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* STEP 2: Insert Text (Solo OR Two-Host Dialogue) + Polish for Voice */}
-        {step === 2 && (
-          <div className="space-y-4 pt-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-white">
-                  {studioMode === 'dialogue' ? 'Podcast Dialogue Script' : 'Narration Script'}
-                </span>
-                <span className="text-[11px] font-mono text-[#a1a1aa]">
-                  · {studioMode === 'dialogue' ? `${dialogueTurns.length} turns` : `${wordCount} words`}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {studioMode === 'solo' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => insertPauseTag('[0.5s]')}
-                      className="rounded-md border border-[#27272a] bg-[#09090b] px-2 py-1 font-mono text-[11px] text-zinc-200 hover:border-white/40 transition-colors"
-                    >
-                      +[0.5s]
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertPauseTag('[1s]')}
-                      className="rounded-md border border-[#27272a] bg-[#09090b] px-2 py-1 font-mono text-[11px] text-zinc-200 hover:border-white/40 transition-colors"
-                    >
-                      +[1s]
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleLoadSample}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-[11px] text-zinc-200 hover:border-white/40 transition-colors"
-                >
-                  <Sparkles className="size-3" />
-                  Sample
-                </button>
-
-                {((studioMode === 'solo' && previousScript !== null) ||
-                  (studioMode === 'dialogue' && previousTurns !== null)) && (
+              {/* Category: Recording Format */}
+              <div className="space-y-2.5 border-t border-white/10 pt-5">
+                <h2 className="text-sm font-semibold text-white">Recording format</h2>
+                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={handleUndoPolish}
-                    className="inline-flex items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-[11px] text-zinc-200 hover:border-white/40 transition-colors"
+                    onClick={() => setStudioMode('solo')}
+                    className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
+                      studioMode === 'solo'
+                        ? 'border-white bg-white/[0.08] text-white'
+                        : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30 hover:text-white'
+                    }`}
                   >
-                    <RotateCcw className="size-3" />
-                    Undo
+                    <Mic className="size-4 mt-0.5 shrink-0" />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-semibold text-white">Solo Narration</p>
+                      <p className="text-xs text-[#a1a1aa]">
+                        One studio voice for videos, ads, audiobooks, or lessons.
+                      </p>
+                    </div>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  disabled={polishing}
-                  onClick={handlePolishScript}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition-colors"
-                >
-                  {polishing ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <Wand2 className="size-3" />
-                  )}
-                  {polishing ? 'Polishing...' : 'Polish for Voice'}
-                </button>
-              </div>
-            </div>
-
-            {studioMode === 'solo' ? (
-              <div className="space-y-2">
-                <textarea
-                  ref={textareaRef}
-                  value={scriptText}
-                  onChange={(e) => setScriptText(e.target.value)}
-                  rows={8}
-                  maxLength={5000}
-                  aria-label="Voiceover script"
-                  placeholder="Write or paste rough notes, bullet points, or your narration script — then tap Polish for Voice to add natural pacing..."
-                  className="cadence-scroll w-full resize-y rounded-xl border border-[#27272a] bg-[#09090b] p-4 text-sm sm:text-base leading-relaxed text-white placeholder:text-zinc-500 outline-none focus:border-white/45"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-[#a1a1aa]">
-                  <span>
-                    {scriptText.length.toLocaleString()} / 5,000 chars · {wordCount} words · ~{estSeconds}s est.
-                  </span>
-                  <span>Tip: Paste bullets &amp; click Polish for Voice</span>
+                  <button
+                    type="button"
+                    onClick={() => setStudioMode('dialogue')}
+                    className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
+                      studioMode === 'dialogue'
+                        ? 'border-white bg-white/[0.08] text-white'
+                        : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30 hover:text-white'
+                    }`}
+                  >
+                    <Users className="size-4 mt-0.5 shrink-0" />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-semibold text-white">Podcast Dialogue</p>
+                      <p className="text-xs text-[#a1a1aa]">
+                        Two hosts (Elena &amp; Marcus) taking natural spoken turns.
+                      </p>
+                    </div>
+                  </button>
                 </div>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="cadence-scroll max-h-[380px] overflow-y-auto space-y-2.5 pr-1">
-                  {dialogueTurns.map((turn, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-[#27272a] bg-[#09090b] p-3 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-zinc-500">
-                            #{idx + 1}
-                          </span>
-                          <select
-                            aria-label={`Speaker for turn ${idx + 1}`}
-                            value={turn.speaker}
-                            onChange={(e) => updateTurn(idx, { speaker: e.target.value })}
-                            className="rounded-md border border-[#27272a] bg-[#141418] px-2 py-1 text-xs font-medium text-white outline-none"
-                          >
-                            <option value="Elena">Elena ({selectedVoice.name})</option>
-                            <option value="Marcus">Marcus ({selectedCoHost.name})</option>
-                          </select>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => moveTurn(idx, -1)}
-                            aria-label="Move turn up"
-                            className="flex size-7 items-center justify-center rounded-md border border-[#27272a] text-zinc-400 hover:text-white disabled:opacity-30"
-                          >
-                            <ArrowUp className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === dialogueTurns.length - 1}
-                            onClick={() => moveTurn(idx, 1)}
-                            aria-label="Move turn down"
-                            className="flex size-7 items-center justify-center rounded-md border border-[#27272a] text-zinc-400 hover:text-white disabled:opacity-30"
-                          >
-                            <ArrowDown className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={dialogueTurns.length <= 1}
-                            onClick={() => removeTurn(idx)}
-                            aria-label="Remove turn"
-                            className="flex size-7 items-center justify-center rounded-md border border-[#27272a] text-zinc-400 hover:text-red-300 disabled:opacity-30"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        </div>
+
+              {/* Category: Grouped Use Case Presets */}
+              <div className="space-y-4 border-t border-white/10 pt-5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-white">Use case preset</h2>
+                  <span className="text-xs text-[#a1a1aa]">
+                    Auto-sets tone, pacing, and stability
+                  </span>
+                </div>
+
+                <div className="space-y-4">
+                  {PRESET_GROUPS.map((grp) => (
+                    <div key={grp.group} className="space-y-2">
+                      <p className="text-xs font-medium text-[#a1a1aa]">{grp.group}</p>
+                      <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-3 gap-2.5">
+                        {grp.ids.map((id) => {
+                          const preset = PURPOSE_PRESETS.find((p) => p.id === id);
+                          if (!preset) return null;
+                          const active = purpose === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => applyPurposePreset(preset.id)}
+                              className={`rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                                active
+                                  ? 'border-white bg-white text-black'
+                                  : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
+                              }`}
+                            >
+                              <p className="text-xs font-semibold truncate">{preset.label}</p>
+                              <p
+                                className={`mt-1 text-[11px] font-mono tabular-nums ${
+                                  active ? 'text-black/70' : 'text-[#a1a1aa]'
+                                }`}
+                              >
+                                {preset.emotion} · {preset.deliveryStyle} · {preset.speed.toFixed(2)}x
+                              </p>
+                            </button>
+                          );
+                        })}
                       </div>
-                      <textarea
-                        rows={2}
-                        value={turn.line}
-                        onChange={(e) => updateTurn(idx, { line: e.target.value })}
-                        placeholder={`What does ${turn.speaker} say?`}
-                        className="w-full resize-none rounded-lg border border-transparent bg-white/[0.03] p-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-white/30"
-                      />
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+          )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    disabled={dialogueTurns.length >= 16}
-                    onClick={addTurn}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs font-medium text-white hover:border-white/40 disabled:opacity-40"
-                  >
-                    <Plus className="size-3.5" />
-                    Add Speaker Turn
-                  </button>
-                  <span className="font-mono text-xs text-[#a1a1aa]">
-                    {wordCount} words · ~{estSeconds}s est.
+          {/* STEP 2: SCRIPT & TEXT */}
+          {step === 2 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-[#a1a1aa]">
+                  <span className="font-semibold text-white">
+                    {studioMode === 'dialogue' ? 'Two-host dialogue turns' : 'Your spoken script'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">
+                    {studioMode === 'dialogue'
+                      ? `${dialogueTurns.length} turns`
+                      : `${wordCount} words`}
                   </span>
                 </div>
-              </div>
-            )}
 
-            <div className="flex items-center justify-between gap-3 border-t border-white/10 pt-4">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-2.5 text-xs font-medium text-zinc-200 hover:border-white/40 transition-colors"
-              >
-                <ArrowLeft className="size-3.5" />
-                Back
-              </button>
-              <button
-                type="button"
-                disabled={!hasValidContent}
-                onClick={() => setStep(3)}
-                className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors"
-              >
-                Next: Studio Controls
-                <ArrowRight className="size-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* STEP 3: Exact Studio Controls Order -> Generation */}
-        {step === 3 && (
-          <div className="space-y-5 pt-1">
-            {/* Exact ordered control list: Voice -> Language -> Emotion -> Delivery Style -> Background Sounds -> Stability / Expressiveness -> Speed -> Pitch Shift */}
-            <div className="grid grid-cols-1 @md:grid-cols-2 gap-4">
-              {/* 1. Voice */}
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-medium text-white">
-                  {studioMode === 'dialogue' ? '1. Host A Voice (Elena)' : '1. Voice'}
-                </span>
-                <select
-                  value={voiceId}
-                  onChange={(e) => {
-                    const next = e.target.value as GeminiVoice;
-                    setVoiceId(next);
-                    const profile = VOICE_CATALOG.find((v) => v.id === next);
-                    if (profile) setLanguage(profile.languageCode);
-                  }}
-                  className="rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-white outline-none focus:border-white/45"
-                >
-                  {VOICE_CATALOG.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name} — {v.gender} · {v.accent} · {v.tone}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {studioMode === 'dialogue' && (
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span className="font-medium text-white">1b. Host B Voice (Marcus)</span>
-                  <select
-                    value={secondaryVoiceId}
-                    onChange={(e) => setSecondaryVoiceId(e.target.value as GeminiVoice)}
-                    className="rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-white outline-none focus:border-white/45"
-                  >
-                    {VOICE_CATALOG.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} — {v.gender} · {v.accent} · {v.tone}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {/* 2. Language */}
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-medium text-white">2. Language</span>
-                <select
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value as LanguageCode)}
-                  className="rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-white outline-none focus:border-white/45"
-                >
-                  {LANGUAGE_OPTIONS.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.label} ({l.nativeName})
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {/* 3. Emotion */}
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-medium text-white">3. Emotion</span>
-                <select
-                  value={emotion}
-                  onChange={(e) => setEmotion(e.target.value as EmotionTag)}
-                  className="rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-white outline-none focus:border-white/45"
-                >
-                  {EMOTION_OPTIONS.map((em) => (
-                    <option key={em.value} value={em.value}>
-                      {em.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {/* 4. Delivery Style */}
-              <label className="flex flex-col gap-1.5 text-xs">
-                <span className="font-medium text-white">4. Delivery Style</span>
-                <select
-                  value={deliveryStyle}
-                  onChange={(e) => setDeliveryStyle(e.target.value as DeliveryStyle)}
-                  className="rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-white outline-none focus:border-white/45"
-                >
-                  {DELIVERY_STYLE_OPTIONS.map((ds) => (
-                    <option key={ds.value} value={ds.value}>
-                      {ds.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {/* 5. Background Sounds (selector + 6.5s demo + volume slider + soundboard) */}
-            <div className="rounded-xl border border-white/12 bg-black/25 p-4 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white">
-                  <Volume2 className="size-3.5" />
-                  5. Background Sounds ({BACKGROUND_SOUND_OPTIONS.length - 1} Beds)
-                </span>
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Background sound bed"
-                    value={backgroundSound}
-                    onChange={(e) => {
-                      const next = e.target.value as BackgroundSound;
-                      setBackgroundSound(next);
-                      if (next === 'none') {
-                        stopBackgroundSoundDemo();
-                        setPlayingBgDemo(null);
-                      }
-                    }}
-                    className="rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs text-white outline-none focus:border-white/40"
-                  >
-                    <option value="none">None (Pure Voice)</option>
-                    {(
-                      [
-                        'Studio & Music',
-                        'Nature & Weather',
-                        'Urban & Foley',
-                        'Cinematic & Sci-Fi',
-                      ] as const
-                    ).map((group) => (
-                      <optgroup key={group} label={group}>
-                        {BACKGROUND_SOUND_OPTIONS.filter((b) => b.category === group).map((bg) => (
-                          <option key={bg.value} value={bg.value}>
-                            {bg.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {studioMode === 'solo' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => insertPauseTag('[0.5s]')}
+                        className="rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 hover:border-white/40 transition-colors"
+                      >
+                        + 0.5s pause
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => insertPauseTag('[1s]')}
+                        className="rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 hover:border-white/40 transition-colors"
+                      >
+                        + 1s pause
+                      </button>
+                    </>
+                  )}
 
                   <button
                     type="button"
-                    disabled={backgroundSound === 'none'}
-                    onClick={() => handleToggleBgDemo(backgroundSound)}
-                    className={`inline-flex h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-35 ${
-                      playingBgDemo === backgroundSound && backgroundSound !== 'none'
-                        ? 'border-white bg-white text-black'
-                        : 'border-white/20 bg-white/[0.06] text-white hover:border-white/45'
-                    }`}
+                    onClick={handleLoadSample}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:border-white/40 transition-colors"
                   >
-                    {playingBgDemo === backgroundSound && backgroundSound !== 'none' ? (
-                      <>
-                        <Square className="size-3 fill-current" />
-                        <span>Stop</span>
-                      </>
+                    <Sparkles className="size-3" />
+                    Load sample
+                  </button>
+
+                  {((studioMode === 'solo' && previousScript !== null) ||
+                    (studioMode === 'dialogue' && previousTurns !== null)) && (
+                    <button
+                      type="button"
+                      onClick={handleUndoPolish}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:border-white/40 transition-colors"
+                    >
+                      <RotateCcw className="size-3" />
+                      Undo
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={polishing}
+                    onClick={handlePolishScript}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+                  >
+                    {polishing ? (
+                      <Loader2 className="size-3 animate-spin" />
                     ) : (
-                      <>
-                        <Play className="size-3 fill-current" />
-                        <span>6.5s Demo</span>
-                      </>
+                      <Wand2 className="size-3" />
                     )}
+                    {polishing ? 'Polishing...' : 'Polish for Voice'}
                   </button>
                 </div>
               </div>
 
+              {studioMode === 'solo' ? (
+                <div className="space-y-2.5">
+                  <textarea
+                    ref={textareaRef}
+                    value={scriptText}
+                    onChange={(e) => setScriptText(e.target.value)}
+                    rows={9}
+                    maxLength={5000}
+                    aria-label="Voiceover script"
+                    placeholder="Type or paste rough notes, bullet points, or a full script..."
+                    className="cadence-scroll w-full resize-y rounded-xl border border-[#27272a] bg-[#09090b] p-4 text-sm sm:text-base leading-relaxed text-white placeholder:text-zinc-500 outline-none focus:border-white/45"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#a1a1aa] font-mono tabular-nums">
+                    <span>
+                      {scriptText.length.toLocaleString()} / 5,000 characters · ~{estSeconds}s estimated
+                    </span>
+                    <span className="font-sans">
+                      Paste bullet points and click Polish for Voice to format automatically
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="cadence-scroll max-h-[380px] overflow-y-auto space-y-2.5 pr-1">
+                    {dialogueTurns.map((turn, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-[#27272a] bg-[#09090b] p-3.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs tabular-nums text-zinc-500">
+                              {idx + 1}.
+                            </span>
+                            <select
+                              aria-label={`Speaker for turn ${idx + 1}`}
+                              value={turn.speaker}
+                              onChange={(e) => updateTurn(idx, { speaker: e.target.value })}
+                              className="rounded-lg border border-[#27272a] bg-[#141418] px-2.5 py-1 text-xs font-medium text-white outline-none"
+                            >
+                              <option value="Elena">Elena ({selectedVoice.name})</option>
+                              <option value="Marcus">Marcus ({selectedCoHost.name})</option>
+                            </select>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveTurn(idx, -1)}
+                              aria-label="Move turn up"
+                              className="flex size-7 items-center justify-center rounded-lg border border-[#27272a] text-zinc-400 hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === dialogueTurns.length - 1}
+                              onClick={() => moveTurn(idx, 1)}
+                              aria-label="Move turn down"
+                              className="flex size-7 items-center justify-center rounded-lg border border-[#27272a] text-zinc-400 hover:text-white disabled:opacity-30"
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={dialogueTurns.length <= 1}
+                              onClick={() => removeTurn(idx)}
+                              aria-label="Remove turn"
+                              className="flex size-7 items-center justify-center rounded-lg border border-[#27272a] text-zinc-400 hover:text-red-300 disabled:opacity-30"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <textarea
+                          rows={2}
+                          value={turn.line}
+                          onChange={(e) => updateTurn(idx, { line: e.target.value })}
+                          placeholder={`What does ${turn.speaker} say?`}
+                          className="w-full resize-none rounded-lg border border-transparent bg-white/[0.03] p-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-white/30"
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={dialogueTurns.length >= 16}
+                      onClick={addTurn}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs font-medium text-white hover:border-white/40 disabled:opacity-40"
+                    >
+                      <Plus className="size-3.5" />
+                      Add turn
+                    </button>
+                    <span className="font-mono text-xs tabular-nums text-[#a1a1aa]">
+                      {wordCount} words · ~{estSeconds}s estimated
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 3: VOICE & LANGUAGE */}
+          {step === 3 && (
+            <div className="space-y-6">
+              {/* Dual Host Target Switch in Podcast Dialogue Mode */}
+              {studioMode === 'dialogue' && (
+                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setCastTarget('hostA')}
+                    className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                      castTarget === 'hostA'
+                        ? 'border-white bg-white/[0.09] text-white'
+                        : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30'
+                    }`}
+                  >
+                    <p className="text-xs text-[#a1a1aa]">Host A · Elena</p>
+                    <p className="text-sm font-semibold text-white">{selectedVoice.name}</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCastTarget('hostB')}
+                    className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                      castTarget === 'hostB'
+                        ? 'border-white bg-white/[0.09] text-white'
+                        : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30'
+                    }`}
+                  >
+                    <p className="text-xs text-[#a1a1aa]">Host B · Marcus</p>
+                    <p className="text-sm font-semibold text-white">{selectedCoHost.name}</p>
+                  </button>
+                </div>
+              )}
+
+              {/* Voice Filter Tabs */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-white">
+                    {studioMode === 'dialogue'
+                      ? `Select voice for ${castTarget === 'hostA' ? 'Host A (Elena)' : 'Host B (Marcus)'}`
+                      : 'Choose narrator voice'}
+                  </h2>
+
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#09090b] p-1 border border-[#27272a]">
+                    {(['All', 'Female', 'Male', 'English', 'Global'] as const).map((filter) => (
+                      <button
+                        key={filter}
+                        type="button"
+                        onClick={() => setVoiceFilter(filter)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          voiceFilter === filter
+                            ? 'bg-white text-black'
+                            : 'text-[#a1a1aa] hover:text-white'
+                        }`}
+                      >
+                        {filter}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-3">
+                  {filteredVoices.map((voice) => {
+                    const isPlaying = playingDemoVoiceId === voice.id;
+                    const isHostA = voiceId === voice.id;
+                    const isHostB = studioMode === 'dialogue' && secondaryVoiceId === voice.id;
+                    const isSelected =
+                      studioMode === 'dialogue'
+                        ? castTarget === 'hostA'
+                          ? isHostA
+                          : isHostB
+                        : isHostA;
+
+                    return (
+                      <div
+                        key={voice.id}
+                        className={`flex items-start justify-between gap-3 rounded-xl border p-4 transition-colors ${
+                          isSelected
+                            ? 'border-white bg-white/[0.08]'
+                            : 'border-[#27272a] bg-[#09090b] hover:border-white/30'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleAssignVoiceCard(voice.id, voice.languageCode)}
+                          className="min-w-0 flex-1 text-left space-y-1"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-white">{voice.name}</span>
+                            {(isHostA || isHostB) && (
+                              <span className="text-[11px] text-[#a1a1aa]">
+                                ·{' '}
+                                {studioMode === 'dialogue'
+                                  ? isHostA && isHostB
+                                    ? 'Host A & B'
+                                    : isHostA
+                                      ? 'Host A'
+                                      : 'Host B'
+                                  : 'Selected'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#a1a1aa]">
+                            {voice.gender} · {voice.accent} · {voice.tone}
+                          </p>
+                          <p className="text-xs text-zinc-400 leading-relaxed pt-0.5">
+                            {voice.description}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onPlayDemoVoice(voice.id, voice.demoUrl)}
+                          aria-label={
+                            isPlaying ? `Pause ${voice.name} preview` : `Preview ${voice.name}`
+                          }
+                          title={isPlaying ? 'Stop preview' : 'Play instant voice preview'}
+                          className={`flex size-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                            isPlaying
+                              ? 'bg-white text-black'
+                              : 'border border-white/20 bg-white/[0.05] text-white hover:bg-white hover:text-black'
+                          }`}
+                        >
+                          {isPlaying ? (
+                            <Pause className="size-3.5 fill-current" />
+                          ) : (
+                            <Play className="size-3.5 fill-current ml-0.5" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Categorized Language Selection */}
+              <div className="space-y-3 border-t border-white/10 pt-5">
+                <h2 className="text-sm font-semibold text-white">Language</h2>
+                <div className="space-y-3.5">
+                  {LANGUAGE_GROUPS.map((grp) => (
+                    <div key={grp.group} className="space-y-2">
+                      <p className="text-xs text-[#a1a1aa]">{grp.group}</p>
+                      <div className="grid grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4 gap-2">
+                        {grp.codes.map((code) => {
+                          const opt = LANGUAGE_OPTIONS.find((l) => l.value === code);
+                          if (!opt) return null;
+                          const active = language === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setLanguage(opt.value)}
+                              className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                                active
+                                  ? 'border-white bg-white text-black'
+                                  : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
+                              }`}
+                            >
+                              <p className="text-xs font-semibold truncate">{opt.label}</p>
+                              <p
+                                className={`text-[11px] truncate ${
+                                  active ? 'text-black/70' : 'text-[#a1a1aa]'
+                                }`}
+                              >
+                                {opt.nativeName}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 4: TONE & DELIVERY */}
+          {step === 4 && (
+            <div className="space-y-7">
+              {/* Category: Emotion */}
+              <div className="space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Emotion</h2>
+                  <p className="text-xs text-[#a1a1aa]">
+                    Sets the vocal energy and mood behind every sentence.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-3 gap-2.5">
+                  {EMOTION_OPTIONS.map((em) => {
+                    const active = emotion === em.value;
+                    return (
+                      <button
+                        key={em.value}
+                        type="button"
+                        onClick={() => setEmotion(em.value)}
+                        className={`rounded-xl border p-4 text-left transition-colors ${
+                          active
+                            ? 'border-white bg-white text-black'
+                            : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
+                        }`}
+                      >
+                        <p className="text-sm font-semibold">{em.label}</p>
+                        <p
+                          className={`mt-1 text-xs leading-relaxed ${
+                            active ? 'text-black/75' : 'text-[#a1a1aa]'
+                          }`}
+                        >
+                          {EMOTION_DESCRIPTIONS[em.value]}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Category: Delivery Style */}
+              <div className="space-y-3 border-t border-white/10 pt-5">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Delivery style</h2>
+                  <p className="text-xs text-[#a1a1aa]">
+                    Shapes the narrator rhythm and studio projection.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
+                  {DELIVERY_STYLE_OPTIONS.map((ds) => {
+                    const active = deliveryStyle === ds.value;
+                    return (
+                      <button
+                        key={ds.value}
+                        type="button"
+                        onClick={() => setDeliveryStyle(ds.value)}
+                        className={`rounded-xl border p-4 text-left transition-colors ${
+                          active
+                            ? 'border-white bg-white text-black'
+                            : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
+                        }`}
+                      >
+                        <p className="text-sm font-semibold">{ds.label}</p>
+                        <p
+                          className={`mt-1 text-xs leading-relaxed ${
+                            active ? 'text-black/75' : 'text-[#a1a1aa]'
+                          }`}
+                        >
+                          {DELIVERY_DESCRIPTIONS[ds.value]}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 5: BACKGROUND AMBIENCE */}
+          {step === 5 && (
+            <div className="space-y-5">
+              {/* Pure Voice Toggle */}
+              <button
+                type="button"
+                onClick={() => {
+                  setBackgroundSound('none');
+                  stopBackgroundSoundDemo();
+                  setPlayingBgDemo(null);
+                }}
+                className={`flex w-full items-center justify-between gap-3 rounded-xl border p-4 text-left transition-colors ${
+                  backgroundSound === 'none'
+                    ? 'border-white bg-white text-black'
+                    : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <VolumeX className="size-4 shrink-0" />
+                  <div>
+                    <p className="text-sm font-semibold">None (Pure Voice)</p>
+                    <p
+                      className={`text-xs ${
+                        backgroundSound === 'none' ? 'text-black/75' : 'text-[#a1a1aa]'
+                      }`}
+                    >
+                      Clean isolated studio speech with zero background music or ambience.
+                    </p>
+                  </div>
+                </div>
+                {backgroundSound === 'none' && <Check className="size-4 shrink-0" />}
+              </button>
+
+              {/* Ambience Level Slider when active */}
               {backgroundSound !== 'none' && (
-                <label className="flex flex-col gap-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-[#a1a1aa]">Ambience Volume</span>
-                    <span className="font-mono text-white">{backgroundVolume}%</span>
+                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                      <Volume2 className="size-3.5" />
+                      Selected: {selectedBg.label}
+                    </span>
+                    <span className="font-mono tabular-nums text-white">{backgroundVolume}%</span>
                   </div>
                   <input
                     type="range"
@@ -952,242 +1138,308 @@ export function VoiceStudioView({
                     max={45}
                     value={backgroundVolume}
                     onChange={(e) => setBackgroundVolume(Number(e.target.value))}
+                    aria-label="Ambience volume"
                     className="h-1.5 w-full cursor-pointer accent-white"
                   />
-                </label>
+                  <p className="text-[11px] text-[#a1a1aa]">
+                    Tip: 12% to 22% keeps music and nature beds subtle behind narration.
+                  </p>
+                </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    'All',
-                    'Studio & Music',
-                    'Nature & Weather',
-                    'Urban & Foley',
-                    'Cinematic & Sci-Fi',
-                  ] as const
-                ).map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setBgCategoryFilter(cat)}
-                    className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
-                      bgCategoryFilter === cat
-                        ? 'bg-white text-black font-medium'
-                        : 'text-[#a1a1aa] hover:text-white bg-white/[0.04]'
-                    }`}
+              {/* Categorized Filter Tabs */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-white">
+                    Ambient beds ({BACKGROUND_SOUND_OPTIONS.length - 1})
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#09090b] p-1 border border-[#27272a]">
+                    {(
+                      [
+                        'All',
+                        'Studio & Music',
+                        'Nature & Weather',
+                        'Urban & Foley',
+                        'Cinematic & Sci-Fi',
+                      ] as const
+                    ).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setBgCategoryFilter(cat)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          bgCategoryFilter === cat
+                            ? 'bg-white text-black'
+                            : 'text-[#a1a1aa] hover:text-white'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="cadence-scroll grid max-h-[340px] grid-cols-1 @sm:grid-cols-2 gap-2.5 overflow-y-auto pr-1">
+                  {BACKGROUND_SOUND_OPTIONS.filter(
+                    (b) =>
+                      b.value !== 'none' &&
+                      (bgCategoryFilter === 'All' || b.category === bgCategoryFilter)
+                  ).map((bg) => {
+                    const isSelected = backgroundSound === bg.value;
+                    const isDemoPlaying = playingBgDemo === bg.value;
+                    return (
+                      <div
+                        key={bg.value}
+                        className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
+                          isSelected
+                            ? 'border-white bg-white/[0.08]'
+                            : 'border-[#27272a] bg-[#09090b] hover:border-white/30'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setBackgroundSound(bg.value)}
+                          className="min-w-0 flex-1 text-left space-y-0.5"
+                        >
+                          <p className="text-xs font-semibold text-white truncate">{bg.label}</p>
+                          <p className="text-[11px] text-[#a1a1aa] truncate">{bg.category}</p>
+                          <p className="text-[11px] text-zinc-400 truncate">{bg.description}</p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleBgDemo(bg.value)}
+                          aria-label={isDemoPlaying ? `Stop ${bg.label}` : `Play 6.5s ${bg.label}`}
+                          title={isDemoPlaying ? 'Stop demo' : 'Play 6.5s demo'}
+                          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            isDemoPlaying
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 bg-white/[0.05] text-white hover:bg-white hover:text-black'
+                          }`}
+                        >
+                          {isDemoPlaying ? (
+                            <>
+                              <Square className="size-3 fill-current" />
+                              Stop
+                            </>
+                          ) : (
+                            <>
+                              <Play className="size-3 fill-current" />
+                              Demo
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 6: FINE-TUNE & GENERATE */}
+          {step === 6 && (
+            <div className="space-y-6">
+              {/* Sliders with Quick Presets */}
+              <div className="grid grid-cols-1 @md:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">Stability</span>
+                    <span className="font-mono tabular-nums text-white">{stability}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={stability}
+                    onChange={(e) => setStability(Number(e.target.value))}
+                    aria-label="Stability and expressiveness"
+                    className="h-1.5 w-full cursor-pointer accent-white"
+                  />
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: 'Expressive', val: 30 },
+                      { label: 'Balanced', val: 60 },
+                      { label: 'Steady', val: 85 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setStability(opt.val)}
+                        className={`flex-1 rounded-md py-1 text-[10px] font-medium transition-colors ${
+                          stability === opt.val
+                            ? 'bg-white text-black'
+                            : 'bg-white/[0.05] text-[#a1a1aa] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">Speed</span>
+                    <span className="font-mono tabular-nums text-white">{speed.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={1.5}
+                    step={0.05}
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                    aria-label="Playback and export speed"
+                    className="h-1.5 w-full cursor-pointer accent-white"
+                  />
+                  <div className="flex items-center gap-1">
+                    {[0.9, 1.0, 1.1, 1.25].map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setSpeed(val)}
+                        className={`flex-1 rounded-md py-1 font-mono text-[10px] transition-colors ${
+                          Math.abs(speed - val) < 0.01
+                            ? 'bg-white text-black font-semibold'
+                            : 'bg-white/[0.05] text-[#a1a1aa] hover:text-white'
+                        }`}
+                      >
+                        {val}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">Pitch shift</span>
+                    <span className="font-mono tabular-nums text-white">
+                      {pitch > 0 ? `+${pitch}` : pitch} st
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-4}
+                    max={4}
+                    step={1}
+                    value={pitch}
+                    onChange={(e) => setPitch(Number(e.target.value))}
+                    aria-label="Pitch shift in semitones"
+                    className="h-1.5 w-full cursor-pointer accent-white"
+                  />
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: 'Deep', val: -2 },
+                      { label: 'Natural', val: 0 },
+                      { label: 'Bright', val: 2 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setPitch(opt.val)}
+                        className={`flex-1 rounded-md py-1 text-[10px] font-medium transition-colors ${
+                          pitch === opt.val
+                            ? 'bg-white text-black'
+                            : 'bg-white/[0.05] text-[#a1a1aa] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Review Summary Table with Direct Edit Jumps */}
+              <div className="rounded-xl border border-[#27272a] bg-[#09090b] divide-y divide-white/10">
+                {[
+                  {
+                    stepNum: 1 as StepNumber,
+                    label: 'Project',
+                    value: `${title.trim() || 'Auto-named'} · ${studioMode === 'dialogue' ? 'Podcast Dialogue' : 'Solo Narration'} · ${selectedPreset.label}`,
+                  },
+                  {
+                    stepNum: 2 as StepNumber,
+                    label: 'Script',
+                    value: `${studioMode === 'dialogue' ? `${dialogueTurns.length} turns` : `${wordCount} words`} · ~${estSeconds}s estimated audio`,
+                  },
+                  {
+                    stepNum: 3 as StepNumber,
+                    label: 'Voice & Language',
+                    value: `${studioMode === 'dialogue' ? `${selectedVoice.name} & ${selectedCoHost.name}` : selectedVoice.name} · ${selectedLanguage.label}`,
+                  },
+                  {
+                    stepNum: 4 as StepNumber,
+                    label: 'Tone & Delivery',
+                    value: `${EMOTION_OPTIONS.find((e) => e.value === emotion)?.label || emotion} · ${DELIVERY_STYLE_OPTIONS.find((d) => d.value === deliveryStyle)?.label || deliveryStyle}`,
+                  },
+                  {
+                    stepNum: 5 as StepNumber,
+                    label: 'Ambience',
+                    value:
+                      backgroundSound === 'none'
+                        ? 'None (Pure Voice)'
+                        : `${selectedBg.label} · ${backgroundVolume}% volume`,
+                  },
+                ].map((row) => (
+                  <div
+                    key={row.label}
+                    className="flex items-center justify-between gap-4 px-4 py-3 text-xs"
                   >
-                    {cat}
-                  </button>
+                    <div className="min-w-0">
+                      <span className="text-[#a1a1aa] block sm:inline sm:mr-3">{row.label}</span>
+                      <span className="font-medium text-white break-words">{row.value}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(row.stepNum)}
+                      className="shrink-0 text-xs font-medium text-[#a1a1aa] hover:text-white underline-offset-4 hover:underline"
+                    >
+                      Edit
+                    </button>
+                  </div>
                 ))}
               </div>
 
-              <div className="cadence-scroll grid max-h-48 grid-cols-1 @sm:grid-cols-2 @xl:grid-cols-3 gap-2 overflow-y-auto pr-1">
-                {BACKGROUND_SOUND_OPTIONS.filter(
-                  (b) =>
-                    b.value !== 'none' &&
-                    (bgCategoryFilter === 'All' || b.category === bgCategoryFilter)
-                ).map((bg) => {
-                  const isSelected = backgroundSound === bg.value;
-                  const isDemoPlaying = playingBgDemo === bg.value;
-                  return (
-                    <div
-                      key={bg.value}
-                      className={`flex items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
-                        isSelected
-                          ? 'border-white/55 bg-white/[0.1]'
-                          : 'border-white/10 bg-white/[0.03] hover:border-white/25'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setBackgroundSound(bg.value)}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <p className="truncate text-xs font-medium text-white">{bg.label}</p>
-                        <p className="truncate text-[10px] text-[#a1a1aa]">{bg.description}</p>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleBgDemo(bg.value)}
-                        aria-label={isDemoPlaying ? `Stop ${bg.label}` : `Preview ${bg.label}`}
-                        className={`flex size-7 shrink-0 items-center justify-center rounded-full transition-colors ${
-                          isDemoPlaying
-                            ? 'bg-white text-black'
-                            : 'border border-white/20 bg-white/[0.06] text-white hover:bg-white hover:text-black'
-                        }`}
-                      >
-                        {isDemoPlaying ? (
-                          <Square className="size-3 fill-current" />
-                        ) : (
-                          <Play className="size-3 fill-current ml-0.5" />
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+              <p className="text-xs text-[#a1a1aa]">
+                Speed and pitch are baked directly into downloaded MP3 and WAV files. Finished audio opens automatically in the right-side output panel.
+              </p>
             </div>
+          )}
 
-            {/* 6. Stability / Expressiveness -> 7. Speed -> 8. Pitch Shift */}
-            <div className="grid grid-cols-1 @md:grid-cols-3 gap-4 rounded-xl border border-[#27272a] bg-[#09090b]/80 p-4">
-              <label className="flex flex-col gap-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="font-medium text-white">Stability / Expressiveness</span>
-                  <span className="font-mono text-white">{stability}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={stability}
-                  onChange={(e) => setStability(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer accent-white"
-                />
-                <span className="text-[10px] text-[#a1a1aa]">
-                  Higher = steadier broadcast cadence
-                </span>
-              </label>
+          {/* Unified Bottom Wizard Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
+            <button
+              type="button"
+              disabled={step === 1}
+              onClick={handleGoBack}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-2.5 text-xs font-medium text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="size-3.5" />
+              Back
+            </button>
 
-              <label className="flex flex-col gap-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="font-medium text-white">Speed</span>
-                  <span className="font-mono text-white">{speed.toFixed(2)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.75}
-                  max={1.5}
-                  step={0.05}
-                  value={speed}
-                  onChange={(e) => setSpeed(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer accent-white"
-                />
-                <span className="text-[10px] text-[#a1a1aa]">
-                  Baked into downloaded MP3 &amp; WAV
-                </span>
-              </label>
-
-              <label className="flex flex-col gap-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="font-medium text-white">Pitch Shift</span>
-                  <span className="font-mono text-white">
-                    {pitch > 0 ? `+${pitch}` : pitch} st
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-4}
-                  max={4}
-                  step={1}
-                  value={pitch}
-                  onChange={(e) => setPitch(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer accent-white"
-                />
-                <span className="text-[10px] text-[#a1a1aa]">
-                  Baked into downloaded MP3 &amp; WAV
-                </span>
-              </label>
-            </div>
-
-            {/* Summary & Generate Row */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-2.5 text-xs font-medium text-zinc-200 hover:border-white/40 transition-colors"
-              >
-                <ArrowLeft className="size-3.5" />
-                Back to Script
-              </button>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="hidden @sm:inline font-mono text-[11px] text-[#a1a1aa]">
-                  {studioMode === 'dialogue'
-                    ? `${selectedVoice.name} & ${selectedCoHost.name}`
-                    : selectedVoice.name}{' '}
-                  · {language} · ~{estSeconds}s
-                </span>
+            <div className="flex items-center gap-3">
+              {step < 6 ? (
+                <button
+                  type="button"
+                  onClick={handleGoNext}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Next: {WIZARD_STEPS[step].label}
+                  <ArrowRight className="size-3.5" />
+                </button>
+              ) : (
                 <SplitActionButton
                   disabled={!hasValidContent || isGenerating}
                   onClick={handleSubmit}
-                  label={isGenerating ? 'Generating...' : 'Generate'}
+                  label={isGenerating ? 'Generating...' : 'Generate Voice'}
                   icon={<Sparkles className="size-4" />}
                 />
-              </div>
+              )}
             </div>
           </div>
-        )}
-      </section>
-
-      {/* Section C: Instant-Play "Listen to Voices" Demo Strip */}
-      <section aria-label="Listen to Voices demo strip" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-white">Listen to Voices</h2>
-            <p className="text-xs text-[#a1a1aa]">
-              Instant pre-cached studio samples — click to preview or assign directly.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenVoicesCatalog}
-            className="text-xs font-medium text-white hover:underline"
-          >
-            Explore Voice Directory →
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 @md:grid-cols-2 @2xl:grid-cols-3 gap-3">
-          {VOICE_CATALOG.map((voice) => {
-            const isPlaying = playingDemoVoiceId === voice.id;
-            const isSelected = voiceId === voice.id;
-            return (
-              <div
-                key={voice.id}
-                className={`vw-glass group flex items-center justify-between gap-3 rounded-xl p-4 transition-all duration-200 hover:-translate-y-0.5 ${
-                  isSelected ? 'border-white/45' : 'hover:border-white/30'
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVoiceId(voice.id);
-                        setLanguage(voice.languageCode);
-                        toast.success(`Selected ${voice.name}`);
-                      }}
-                      className="text-sm font-semibold text-white hover:underline text-left truncate"
-                    >
-                      {voice.name}
-                    </button>
-                    {isSelected && <span className="text-[11px] text-[#a1a1aa]">· Selected</span>}
-                  </div>
-                  <p className="mt-0.5 text-xs text-[#a1a1aa] truncate">
-                    {voice.gender} · {voice.accent} · {voice.tone}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onPlayDemoVoice(voice.id, voice.demoUrl)}
-                  aria-label={isPlaying ? `Pause ${voice.name}` : `Play ${voice.name} sample`}
-                  className={`flex size-9 shrink-0 items-center justify-center rounded-full transition-colors ${
-                    isPlaying
-                      ? 'bg-white text-black'
-                      : 'border border-[#27272a] bg-[#09090b] text-white hover:bg-white hover:text-black'
-                  }`}
-                >
-                  {isPlaying ? (
-                    <Pause className="size-3.5 fill-current" />
-                  ) : (
-                    <Play className="size-3.5 fill-current ml-0.5" />
-                  )}
-                </button>
-              </div>
-            );
-          })}
         </div>
       </section>
     </div>

@@ -1,15 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Pause, Play, Volume2 } from 'lucide-react';
+import {
+  BACKGROUND_SOUND_OPTIONS,
+  DELIVERY_STYLE_OPTIONS,
+  EMOTION_OPTIONS,
+  LANGUAGE_OPTIONS,
+  VOICE_CATALOG,
+} from '../data/presets';
 import { playBackgroundSoundDemo, stopBackgroundSoundDemo } from '../lib/ambientDemoPlayer';
+import type { PlayerLayout, UserPrefs } from '../lib/offlineDb';
 import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
-import type { OnboardingState } from '../types/briefing';
+import type {
+  BackgroundSound,
+  DeliveryStyle,
+  EmotionTag,
+  GeminiVoice,
+  LanguageCode,
+  OnboardingState,
+} from '../types/briefing';
 import { SplitActionButton } from './StudioButtons';
 import { VocalWaveLogo } from './VocalWaveLogo';
 import { GlassSlideToConfirm } from './liquid-glass/glass-slide-to-confirm';
 
+export type WelcomeDefaultPrefsPatch = Pick<
+  UserPrefs,
+  | 'voice'
+  | 'secondaryVoice'
+  | 'language'
+  | 'deliveryStyle'
+  | 'emotion'
+  | 'backgroundSound'
+  | 'stability'
+  | 'speed'
+  | 'playerLayout'
+>;
+
 interface WelcomeOnboardingProps {
   initialState: OnboardingState;
-  onComplete: (state: OnboardingState) => void;
+  initialPrefs?: Partial<UserPrefs>;
+  onComplete: (state: OnboardingState, prefs: WelcomeDefaultPrefsPatch) => void;
 }
 
 const REFERRAL_OPTIONS = [
@@ -23,11 +52,41 @@ const REFERRAL_OPTIONS = [
   'Other',
 ];
 
-export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardingProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+type WelcomeStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export function WelcomeOnboarding({
+  initialState,
+  initialPrefs,
+  onComplete,
+}: WelcomeOnboardingProps) {
+  const [step, setStep] = useState<WelcomeStep>(1);
   const [name, setName] = useState(initialState.userName || '');
   const [referralSource, setReferralSource] = useState(initialState.referralSource || '');
   const [otherDetail, setOtherDetail] = useState(initialState.referralDetail || '');
+
+  // Default Studio Preferences (minimal step-by-step setup)
+  const [voice, setVoice] = useState<GeminiVoice>(initialPrefs?.voice || 'Kore');
+  const [secondaryVoice, setSecondaryVoice] = useState<GeminiVoice>(
+    initialPrefs?.secondaryVoice || 'Puck'
+  );
+  const [language, setLanguage] = useState<LanguageCode>(initialPrefs?.language || 'en-US');
+  const [deliveryStyle, setDeliveryStyle] = useState<DeliveryStyle>(
+    initialPrefs?.deliveryStyle || 'natural'
+  );
+  const [emotion, setEmotion] = useState<EmotionTag>(initialPrefs?.emotion || 'calm');
+  const [backgroundSound, setBackgroundSound] = useState<BackgroundSound>(
+    initialPrefs?.backgroundSound || 'none'
+  );
+  const [stability, setStability] = useState<number>(
+    typeof initialPrefs?.stability === 'number' ? initialPrefs.stability : 60
+  );
+  const [speed, setSpeed] = useState<number>(() => {
+    const raw = typeof initialPrefs?.speed === 'number' ? initialPrefs.speed : 1.0;
+    return Math.min(1.5, Math.max(0.75, raw));
+  });
+  const [playerLayout, setPlayerLayout] = useState<PlayerLayout>(
+    initialPrefs?.playerLayout || 'center'
+  );
 
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [isPlayingWelcome, setIsPlayingWelcome] = useState(false);
@@ -111,7 +170,7 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
     }
-    setStep(3);
+    setStep(7);
     setIsSynthesizing(true);
     setWelcomeReady(false);
     setHasPlayedCharonOnce(false);
@@ -226,9 +285,9 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
     }
   };
 
-  // Combined Ocean Surf Waves + Soundwaves Live Canvas on Step 3
+  // Combined Ocean Surf Waves + Soundwaves Live Canvas on Step 7
   useEffect(() => {
-    if (step !== 3) return;
+    if (step !== 7) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -355,13 +414,26 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
 
   const finishOnboarding = async () => {
     cleanupWelcomeAudio();
-    onComplete({
-      completed: true,
-      userName: cleanName,
-      referralSource: referralSource || 'Direct',
-      referralDetail: referralSource === 'Other' ? otherDetail.trim() : undefined,
-      preferredCategory: 'YouTube',
-    });
+    onComplete(
+      {
+        completed: true,
+        userName: cleanName,
+        referralSource: referralSource || 'Direct',
+        referralDetail: referralSource === 'Other' ? otherDetail.trim() : undefined,
+        preferredCategory: initialState.preferredCategory || 'YouTube',
+      },
+      {
+        voice,
+        secondaryVoice,
+        language,
+        deliveryStyle,
+        emotion,
+        backgroundSound,
+        stability,
+        speed,
+        playerLayout,
+      }
+    );
   };
 
   const canContinueStep2 =
@@ -490,7 +562,10 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
                 label="Next"
                 icon={<ArrowRight className="size-4" />}
                 disabled={!canContinueStep2}
-                onClick={triggerWelcomeSynthesis}
+                onClick={() => {
+                  window.scrollTo(0, 0);
+                  setStep(3);
+                }}
                 className="!h-9 !text-xs"
               />
             </div>
@@ -498,6 +573,370 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
         )}
 
         {step === 3 && (
+          <div className="vw-fade-slide-up w-full max-w-lg flex flex-col items-center text-center gap-6">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
+                Default voice
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-500">
+                Change anytime in Studio Settings.
+              </p>
+            </div>
+
+            <div className="w-full grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {VOICE_CATALOG.map((item) => {
+                const selected = voice === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setVoice(item.id);
+                      if (secondaryVoice === item.id) {
+                        const fallback = VOICE_CATALOG.find((v) => v.id !== item.id)?.id || 'Puck';
+                        setSecondaryVoice(fallback);
+                      }
+                    }}
+                    className={`vw-btn-sheen rounded-xl border px-3 py-3 text-left transition-colors ${
+                      selected
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/45 hover:text-white'
+                    }`}
+                  >
+                    <div className="font-display text-sm font-medium">{item.name}</div>
+                    <div
+                      className={`mt-0.5 text-[11px] truncate ${
+                        selected ? 'text-black/65' : 'text-zinc-500'
+                      }`}
+                    >
+                      {item.tone}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="w-full max-w-xs flex items-center justify-between gap-4 border-b border-white/15 pb-2 text-xs text-zinc-500">
+              <span>Podcast co-host</span>
+              <select
+                value={secondaryVoice}
+                onChange={(e) => setSecondaryVoice(e.target.value as GeminiVoice)}
+                aria-label="Default podcast co-host voice"
+                className="bg-black text-white text-xs font-medium outline-none cursor-pointer text-right"
+              >
+                {VOICE_CATALOG.map((item) => (
+                  <option key={item.id} value={item.id} className="bg-black text-white">
+                    {item.name} ({item.accent})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="text-xs text-zinc-500 hover:text-white transition-colors"
+              >
+                Back
+              </button>
+              <SplitActionButton
+                label="Next"
+                icon={<ArrowRight className="size-4" />}
+                onClick={() => {
+                  window.scrollTo(0, 0);
+                  setStep(4);
+                }}
+                className="!h-9 !text-xs"
+              />
+            </div>
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="vw-fade-slide-up w-full max-w-xl flex flex-col items-center text-center gap-6">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
+                Default language
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-500">
+                Pre-selected each time you open the generator.
+              </p>
+            </div>
+
+            <div className="w-full grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const selected = language === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setLanguage(opt.value)}
+                    className={`vw-btn-sheen rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                      selected
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/45 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs sm:text-sm font-medium truncate">{opt.nativeName}</div>
+                    <div
+                      className={`text-[11px] truncate ${
+                        selected ? 'text-black/65' : 'text-zinc-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="text-xs text-zinc-500 hover:text-white transition-colors"
+              >
+                Back
+              </button>
+              <SplitActionButton
+                label="Next"
+                icon={<ArrowRight className="size-4" />}
+                onClick={() => {
+                  window.scrollTo(0, 0);
+                  setStep(5);
+                }}
+                className="!h-9 !text-xs"
+              />
+            </div>
+          </div>
+        )}
+
+        {step === 5 && (
+          <div className="vw-fade-slide-up w-full max-w-lg flex flex-col items-center text-center gap-5 sm:gap-6">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
+                Default studio feel
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-500">
+                Keep it light now — adjust per track anytime.
+              </p>
+            </div>
+
+            <div className="w-full space-y-5 text-left">
+              <div className="space-y-2 text-center">
+                <div className="text-[11px] uppercase tracking-[0.14em] text-zinc-500">
+                  Delivery style
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {DELIVERY_STYLE_OPTIONS.map((opt) => {
+                    const selected = deliveryStyle === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setDeliveryStyle(opt.value)}
+                        className={`vw-btn-sheen rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                          selected
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/20 bg-transparent text-zinc-300 hover:border-white/50 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2 text-center">
+                <div className="text-[11px] uppercase tracking-[0.14em] text-zinc-500">
+                  Emotion
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {EMOTION_OPTIONS.map((opt) => {
+                    const selected = emotion === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setEmotion(opt.value)}
+                        className={`vw-btn-sheen rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                          selected
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/20 bg-transparent text-zinc-300 hover:border-white/50 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="w-full flex items-center justify-between gap-4 border-b border-white/15 pb-2.5 text-xs text-zinc-500">
+                <span>Background sound</span>
+                <select
+                  value={backgroundSound}
+                  onChange={(e) => setBackgroundSound(e.target.value as BackgroundSound)}
+                  aria-label="Default background sound"
+                  className="bg-black text-white text-xs font-medium outline-none cursor-pointer text-right max-w-[60%]"
+                >
+                  {BACKGROUND_SOUND_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-black text-white">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <label className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-500">Stability</span>
+                    <span className="font-mono text-white">{stability}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={stability}
+                    onChange={(e) => setStability(Number(e.target.value))}
+                    className="w-full accent-white cursor-pointer"
+                  />
+                </label>
+
+                <label className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-500">Speed</span>
+                    <span className="font-mono text-white">{speed.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={1.5}
+                    step={0.05}
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                    className="w-full accent-white cursor-pointer"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 pt-1">
+              <button
+                type="button"
+                onClick={() => setStep(4)}
+                className="text-xs text-zinc-500 hover:text-white transition-colors"
+              >
+                Back
+              </button>
+              <SplitActionButton
+                label="Next"
+                icon={<ArrowRight className="size-4" />}
+                onClick={() => {
+                  window.scrollTo(0, 0);
+                  setStep(6);
+                }}
+                className="!h-9 !text-xs"
+              />
+            </div>
+          </div>
+        )}
+
+        {step === 6 && (
+          <div className="vw-fade-slide-up w-full max-w-lg flex flex-col items-center text-center gap-6">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
+                Player position
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-500">
+                Both include live word-by-word captions.
+              </p>
+            </div>
+
+            <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    id: 'center',
+                    title: 'Bottom center',
+                    desc: 'Full bar with live captions and scrubber',
+                  },
+                  {
+                    id: 'corner',
+                    title: 'Right corner',
+                    desc: 'Minimal compact dock with live captions',
+                  },
+                ] as { id: PlayerLayout; title: string; desc: string }[]
+              ).map((opt) => {
+                const selected = playerLayout === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPlayerLayout(opt.id)}
+                    className={`vw-btn-sheen rounded-2xl border p-4 text-left transition-colors ${
+                      selected
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/45 hover:text-white'
+                    }`}
+                  >
+                    {/* Minimal viewport preview frame */}
+                    <div
+                      aria-hidden="true"
+                      className={`relative mb-3 h-16 w-full rounded-lg border ${
+                        selected ? 'border-black/20 bg-black/[0.06]' : 'border-white/15 bg-white/[0.03]'
+                      }`}
+                    >
+                      {opt.id === 'center' ? (
+                        <div
+                          className={`absolute bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-[78%] rounded-full ${
+                            selected ? 'bg-black' : 'bg-white'
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className={`absolute bottom-2 right-2 h-5 w-14 rounded-md ${
+                            selected ? 'bg-black' : 'bg-white'
+                          }`}
+                        />
+                      )}
+                    </div>
+                    <div className="font-display text-sm font-medium">{opt.title}</div>
+                    <div
+                      className={`mt-0.5 text-[11px] leading-snug ${
+                        selected ? 'text-black/65' : 'text-zinc-500'
+                      }`}
+                    >
+                      {opt.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setStep(5)}
+                className="text-xs text-zinc-500 hover:text-white transition-colors"
+              >
+                Back
+              </button>
+              <SplitActionButton
+                label="Next"
+                icon={<ArrowRight className="size-4" />}
+                onClick={triggerWelcomeSynthesis}
+                className="!h-9 !text-xs"
+              />
+            </div>
+          </div>
+        )}
+
+        {step === 7 && (
           <div className="vw-fade-slide-up relative w-full max-w-3xl flex flex-col items-center text-center gap-4 sm:gap-6">
             <div className="space-y-1.5 sm:space-y-2 max-w-xl px-1">
               <h1
@@ -571,7 +1010,7 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
         className="shrink-0 flex items-center justify-center gap-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         aria-hidden="true"
       >
-        {[1, 2, 3].map((n) => (
+        {[1, 2, 3, 4, 5, 6, 7].map((n) => (
           <span
             key={n}
             className={`h-1 rounded-full transition-all duration-300 ${

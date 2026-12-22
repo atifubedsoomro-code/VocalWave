@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useMemo } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
+  Captions,
   Download,
+  Maximize2,
   Minimize2,
   Pause,
   Play,
@@ -12,7 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { exportTrackAudio } from '../lib/exportUtils';
-import { formatDuration } from '../lib/offlineDb';
+import { formatDuration, type PlayerLayout } from '../lib/offlineDb';
 import type { BriefingTrack } from '../types/briefing';
 import { toast } from './liquid-glass/glass-toast';
 
@@ -23,6 +23,7 @@ interface FloatingPlayerProps {
   duration: number;
   speed: number;
   volume: number;
+  playerLayout: PlayerLayout;
   overWebGL?: boolean;
   dockedRightPx?: number;
   onTogglePlay: () => void;
@@ -30,9 +31,148 @@ interface FloatingPlayerProps {
   onSkipBy: (deltaSec: number) => void;
   onSpeedChange: (nextSpeed: number) => void;
   onVolumeChange: (nextVol: number) => void;
+  onLayoutChange: (nextLayout: PlayerLayout) => void;
+}
+
+interface TimedWord {
+  text: string;
+  speaker?: string;
+  startSec: number;
+  endSec: number;
+  chunkIndex: number;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
+
+const PAUSE_TOKEN_REGEX = /^\[(\d+(?:\.\d+)?)s\]$/i;
+
+function buildTimedWords(track: BriefingTrack | null, totalDurationSec: number): TimedWord[] {
+  if (!track || totalDurationSec <= 0) return [];
+
+  const segments: { speaker?: string; raw: string }[] =
+    track.mode === 'dialogue' && track.turns && track.turns.length > 0
+      ? track.turns
+          .filter((t) => t.line && t.line.trim().length > 0)
+          .map((t) => ({ speaker: t.speaker?.trim() || undefined, raw: t.line.trim() }))
+      : track.scriptText && track.scriptText.trim().length > 0
+        ? [{ raw: track.scriptText.trim() }]
+        : [];
+
+  if (segments.length === 0) return [];
+
+  type RawItem =
+    | { kind: 'pause'; weight: number }
+    | { kind: 'word'; text: string; speaker?: string; weight: number; endsSentence: boolean; speakerChanged: boolean };
+
+  const items: RawItem[] = [];
+  let prevSpeaker: string | undefined;
+
+  for (const seg of segments) {
+    const tokens = seg.raw
+      .replace(/(\[\d+(?:\.\d+)?s\])/gi, ' $1 ')
+      .split(/\s+/)
+      .filter(Boolean);
+
+    let isFirstInSegment = true;
+    for (const token of tokens) {
+      const pauseMatch = token.match(PAUSE_TOKEN_REGEX);
+      if (pauseMatch) {
+        const secs = Math.min(4, Math.max(0.15, Number(pauseMatch[1])));
+        items.push({ kind: 'pause', weight: secs * 12 });
+        continue;
+      }
+
+      const clean = token.replace(/[.,!?;:"'()—–-]+/g, '');
+      const baseWeight = Math.max(2.2, clean.length || token.length);
+      const endsSentence = /[.!?…]$/.test(token);
+      const minorBreak = /[,;:—–]$/.test(token);
+      const weight = baseWeight + (endsSentence ? 5 : minorBreak ? 2.4 : 0.6);
+
+      items.push({
+        kind: 'word',
+        text: token,
+        speaker: seg.speaker,
+        weight,
+        endsSentence,
+        speakerChanged: Boolean(isFirstInSegment && seg.speaker && seg.speaker !== prevSpeaker),
+      });
+      isFirstInSegment = false;
+      if (seg.speaker) prevSpeaker = seg.speaker;
+    }
+
+    // Small natural breath between dialogue turns
+    if (segments.length > 1) {
+      items.push({ kind: 'pause', weight: 4 });
+    }
+  }
+
+  const totalWeight = items.reduce((sum, it) => sum + it.weight, 0);
+  if (totalWeight <= 0) return [];
+
+  const result: TimedWord[] = [];
+  let cursor = 0;
+  let chunkIndex = 0;
+  let wordsInChunk = 0;
+  let charsInChunk = 0;
+  const MAX_WORDS_PER_CHUNK = 9;
+  const MAX_CHARS_PER_CHUNK = 58;
+
+  for (const it of items) {
+    const span = (it.weight / totalWeight) * totalDurationSec;
+    if (it.kind === 'pause') {
+      cursor += span;
+      continue;
+    }
+
+    if (
+      wordsInChunk > 0 &&
+      (it.speakerChanged ||
+        wordsInChunk >= MAX_WORDS_PER_CHUNK ||
+        charsInChunk + it.text.length > MAX_CHARS_PER_CHUNK)
+    ) {
+      chunkIndex += 1;
+      wordsInChunk = 0;
+      charsInChunk = 0;
+    }
+
+    const startSec = cursor;
+    const endSec = cursor + span;
+    cursor = endSec;
+
+    result.push({
+      text: it.text,
+      speaker: it.speaker,
+      startSec,
+      endSec,
+      chunkIndex,
+    });
+
+    wordsInChunk += 1;
+    charsInChunk += it.text.length + 1;
+
+    if (it.endsSentence && wordsInChunk >= 4) {
+      chunkIndex += 1;
+      wordsInChunk = 0;
+      charsInChunk = 0;
+    }
+  }
+
+  return result;
+}
+
+function getActiveWordIndex(words: TimedWord[], currentTime: number): number {
+  if (words.length === 0) return -1;
+  if (currentTime <= words[0].startSec) return 0;
+  for (let i = 0; i < words.length; i++) {
+    if (currentTime >= words[i].startSec && currentTime < words[i].endSec) {
+      return i;
+    }
+    if (i < words.length - 1 && currentTime >= words[i].endSec && currentTime < words[i + 1].startSec) {
+      return i;
+    }
+  }
+  return words.length - 1;
+}
 
 export function FloatingPlayer({
   track,
@@ -41,6 +181,7 @@ export function FloatingPlayer({
   duration,
   speed,
   volume,
+  playerLayout,
   overWebGL = false,
   dockedRightPx = 0,
   onTogglePlay,
@@ -48,29 +189,31 @@ export function FloatingPlayer({
   onSkipBy,
   onSpeedChange,
   onVolumeChange,
+  onLayoutChange,
 }: FloatingPlayerProps) {
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('vw_player_collapsed') === '1';
-    } catch {
-      return false;
-    }
-  });
-
   const safeDuration = Math.max(0.1, duration || track?.durationSec || 0);
   const progressPct = track ? Math.min(100, Math.max(0, (currentTime / safeDuration) * 100)) : 0;
 
-  const toggleCollapsed = () => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('vw_player_collapsed', next ? '1' : '0');
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
+  const timedWords = useMemo(
+    () => buildTimedWords(track, safeDuration),
+    [track, safeDuration]
+  );
+
+  const activeWordIdx = useMemo(
+    () => (track && timedWords.length > 0 ? getActiveWordIndex(timedWords, currentTime) : -1),
+    [track, timedWords, currentTime]
+  );
+
+  const activeChunk = useMemo(() => {
+    if (activeWordIdx < 0 || timedWords.length === 0) return [];
+    const targetChunk = timedWords[activeWordIdx].chunkIndex;
+    return timedWords
+      .map((word, globalIdx) => ({ word, globalIdx }))
+      .filter(({ word }) => word.chunkIndex === targetChunk);
+  }, [timedWords, activeWordIdx]);
+
+  const activeSpeaker = activeWordIdx >= 0 ? timedWords[activeWordIdx]?.speaker : undefined;
+  const showLiveCaption = Boolean(track && activeChunk.length > 0);
 
   const handleQuickExport = async () => {
     if (!track) return;
@@ -88,54 +231,98 @@ export function FloatingPlayer({
 
   const glassSurfaceClass = overWebGL ? 'vw-glass-stage' : 'vw-glass';
 
-  if (collapsed) {
+  if (playerLayout === 'corner') {
     return (
       <div
         role="region"
-        aria-label="Minimized audio player"
-        className={`absolute bottom-3.5 right-4 z-40 flex items-center gap-2.5 rounded-2xl px-3 py-2 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
+        aria-label="Minimal corner audio player"
+        className={`absolute bottom-3.5 right-3.5 sm:right-4 z-40 w-[min(calc(100vw-1.75rem),320px)] rounded-2xl px-3.5 py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
       >
-        <div
-          aria-hidden="true"
-          className={`flex items-end gap-0.5 h-4 w-4 shrink-0 ${isPlaying ? 'vw-eq-active' : ''}`}
-        >
-          <span className="vw-eq-bar w-0.5 h-3 rounded-full bg-white" />
-          <span className="vw-eq-bar w-0.5 h-4 rounded-full bg-white" />
-          <span className="vw-eq-bar w-0.5 h-2.5 rounded-full bg-white" />
+        <div className="flex items-center gap-2.5">
+          <div
+            aria-hidden="true"
+            className={`flex items-end gap-0.5 h-4 w-3.5 shrink-0 ${isPlaying ? 'vw-eq-active' : ''}`}
+          >
+            <span className="vw-eq-bar w-0.5 h-3 rounded-full bg-white" />
+            <span className="vw-eq-bar w-0.5 h-4 rounded-full bg-white" />
+            <span className="vw-eq-bar w-0.5 h-2 rounded-full bg-white" />
+          </div>
+
+          <button
+            type="button"
+            disabled={!track}
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            className="flex size-8 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-35 transition-colors shrink-0"
+          >
+            {isPlaying ? (
+              <Pause className="size-3.5 fill-current" />
+            ) : (
+              <Play className="size-3.5 fill-current ml-0.5" />
+            )}
+          </button>
+
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-medium text-white">
+              {track ? track.title : 'Player'}
+            </p>
+            <div className="mt-0.5 flex items-center gap-2">
+              <div className="relative h-1 flex-1 overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full bg-white transition-[width] duration-100"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              <span className="font-mono text-[10px] text-[#a1a1aa] tabular-nums shrink-0">
+                {formatDuration(currentTime)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onLayoutChange('center')}
+            title="Move player to bottom center"
+            aria-label="Move player to bottom center"
+            className="flex size-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-zinc-200 hover:border-white/40 hover:text-white transition-colors shrink-0"
+          >
+            <Maximize2 className="size-3.5" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          disabled={!track}
-          onClick={onTogglePlay}
-          aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="flex size-8 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-35 transition-colors shrink-0"
-        >
-          {isPlaying ? (
-            <Pause className="size-3.5 fill-current" />
-          ) : (
-            <Play className="size-3.5 fill-current ml-0.5" />
-          )}
-        </button>
-
-        <div className="min-w-0 max-w-[130px] hidden sm:block">
-          <p className="truncate text-xs font-medium text-white">
-            {track ? track.title : 'Player'}
-          </p>
-          <p className="font-mono text-[10px] text-[#a1a1aa] tabular-nums">
-            {formatDuration(currentTime)} / {formatDuration(track ? safeDuration : 0)}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          title="Expand player"
-          aria-label="Expand bottom player"
-          className="flex size-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-zinc-200 hover:text-white transition-colors shrink-0"
-        >
-          <ChevronUp className="size-3.5" />
-        </button>
+        {showLiveCaption && (
+          <div
+            aria-live="polite"
+            aria-label="Live highlighted caption"
+            className="mt-2 border-t border-white/10 pt-2 text-[11px] leading-relaxed flex flex-wrap items-center gap-x-1 gap-y-0.5"
+          >
+            {activeSpeaker && (
+              <span className="mr-1 font-mono text-[9px] uppercase tracking-wider text-zinc-400">
+                {activeSpeaker}
+              </span>
+            )}
+            {activeChunk.map(({ word, globalIdx }) => {
+              const isCurrent = globalIdx === activeWordIdx && (isPlaying || currentTime > 0);
+              const isPast = globalIdx < activeWordIdx;
+              return (
+                <button
+                  key={`${word.startSec}-${globalIdx}`}
+                  type="button"
+                  onClick={() => onSeek(word.startSec)}
+                  className={`cursor-pointer rounded px-0.5 transition-colors duration-100 ${
+                    isCurrent
+                      ? 'bg-white text-black font-semibold px-1'
+                      : isPast
+                        ? 'text-white/90 hover:text-white'
+                        : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  {word.text}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   }
@@ -147,6 +334,48 @@ export function FloatingPlayer({
       data-docked-offset={dockedRightPx}
       className={`@container absolute bottom-3 inset-x-3 sm:inset-x-5 z-40 mx-auto max-w-6xl rounded-2xl px-4 py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
     >
+      {/* Integrated Live Word-by-Word Highlighted Caption Strip */}
+      {showLiveCaption && (
+        <div
+          aria-live="polite"
+          aria-label="Live highlighted caption"
+          className="mb-2 flex items-center justify-center gap-2 border-b border-white/10 pb-2 text-center"
+        >
+          <Captions
+            className={`size-3.5 shrink-0 transition-colors ${
+              isPlaying ? 'text-white' : 'text-zinc-500'
+            }`}
+          />
+          <div className="min-w-0 flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-xs sm:text-[13px] leading-snug">
+            {activeSpeaker && (
+              <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                {activeSpeaker}:
+              </span>
+            )}
+            {activeChunk.map(({ word, globalIdx }) => {
+              const isCurrent = globalIdx === activeWordIdx && (isPlaying || currentTime > 0);
+              const isPast = globalIdx < activeWordIdx;
+              return (
+                <button
+                  key={`${word.startSec}-${globalIdx}`}
+                  type="button"
+                  onClick={() => onSeek(word.startSec)}
+                  className={`cursor-pointer rounded transition-colors duration-100 ${
+                    isCurrent
+                      ? 'bg-white text-black font-semibold px-1.5 py-0.5'
+                      : isPast
+                        ? 'text-white/90 px-0.5 hover:text-white'
+                        : 'text-zinc-500 px-0.5 hover:text-zinc-300'
+                  }`}
+                >
+                  {word.text}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 @[700px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] items-center gap-3">
         {/* Left: Track Title, Voice Metadata & Mini Equalizer */}
         <div className="flex items-center justify-between @[700px]:justify-start gap-3 min-w-0">
@@ -172,7 +401,7 @@ export function FloatingPlayer({
             </div>
           </div>
 
-          {/* Compact mini collapse toggle when workspace narrower than 700px */}
+          {/* Compact mini corner toggle when workspace narrower than 700px */}
           <div className="flex @[700px]:hidden items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -186,12 +415,12 @@ export function FloatingPlayer({
             </button>
             <button
               type="button"
-              onClick={toggleCollapsed}
-              title="Collapse player to corner"
-              aria-label="Collapse player to corner"
+              onClick={() => onLayoutChange('corner')}
+              title="Minimize player to right corner"
+              aria-label="Minimize player to right corner"
               className="flex size-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-zinc-200 hover:text-white"
             >
-              <ChevronDown className="size-3.5" />
+              <Minimize2 className="size-3.5" />
             </button>
           </div>
         </div>
@@ -306,9 +535,9 @@ export function FloatingPlayer({
 
           <button
             type="button"
-            onClick={toggleCollapsed}
-            title="Minimize player to corner"
-            aria-label="Minimize player to corner"
+            onClick={() => onLayoutChange('corner')}
+            title="Minimize player to right corner"
+            aria-label="Minimize player to right corner"
             className="flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-[#a1a1aa] hover:border-white/40 hover:text-white transition-colors"
           >
             <Minimize2 className="size-3.5" />

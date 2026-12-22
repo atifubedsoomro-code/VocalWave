@@ -158,6 +158,7 @@ export default function App() {
   const [onboarding, setOnboarding] = useState<OnboardingState>(() => loadOnboarding());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [studioPrefsVersion, setStudioPrefsVersion] = useState(0);
   const [selectedVoiceFromCatalog, setSelectedVoiceFromCatalog] = useState<GeminiVoice | undefined>(
     undefined
   );
@@ -788,9 +789,12 @@ export default function App() {
       {!onboarding.completed && (
         <WelcomeOnboarding
           initialState={onboarding}
-          onComplete={(next) => {
+          initialPrefs={{ ...prefs, speed }}
+          onComplete={(next, nextPrefs) => {
             setOnboarding(next);
             persistOnboarding(next);
+            handleUpdatePrefs(nextPrefs);
+            setStudioPrefsVersion((v) => v + 1);
           }}
         />
       )}
@@ -1041,14 +1045,13 @@ export default function App() {
 
         {activeView === 'studio' && (
           <VoiceStudioView
+            key={`studio-prefs-${studioPrefsVersion}`}
             initialVoiceId={selectedVoiceFromCatalog}
             userPrefs={{ ...prefs, speed }}
             isGenerating={isGenerating}
             playingDemoVoiceId={playingDemoVoiceId}
             onPlayDemoVoice={handlePlayDemoVoice}
             onGenerate={handleGenerateVoice}
-            onOpenVoiceovers={() => handleNavigate('voiceovers')}
-            onOpenVoicesCatalog={() => handleNavigate('voices')}
           />
         )}
 
@@ -1175,6 +1178,7 @@ export default function App() {
         duration={duration}
         speed={speed}
         volume={volume}
+        playerLayout={prefs.playerLayout || 'center'}
         overWebGL={isHome3D}
         dockedRightPx={dockedRightPx}
         onTogglePlay={handleTogglePlay}
@@ -1182,6 +1186,7 @@ export default function App() {
         onSkipBy={handleSkipBy}
         onSpeedChange={setSpeed}
         onVolumeChange={setVolume}
+        onLayoutChange={(nextLayout) => handleUpdatePrefs({ playerLayout: nextLayout })}
       />
       </div>
 
