@@ -1,158 +1,148 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
+import { BookOpen, Menu, PanelRightClose, PanelRightOpen, Settings, X } from 'lucide-react';
+import { FloatingPlayer } from './components/FloatingPlayer';
 import {
-  Cloud,
-  Download,
-  HardDriveDownload,
-  Home,
-  ListMusic,
-  LogIn,
-  LogOut,
-  Mic,
-} from 'lucide-react';
-import {
-  BriefingComposer,
-  type ComposeRequest,
-  type GenerationProgressState,
-  type GenerationStepStatus,
-} from './components/BriefingComposer';
-import { CookiesPage } from './components/CookiesPage';
-import { ExportCenter } from './components/ExportCenter';
+  DevCreditsPage,
+  DocumentationPage,
+  PolicyPage,
+  SupportPage,
+} from './components/FooterPages';
+import { GenerationSidebar, type GenerationStepLog } from './components/GenerationSidebar';
 import { Home3DLanding } from './components/Home3DLanding';
-import { NowPlayingDeck } from './components/NowPlayingDeck';
-import { QueuePanel } from './components/QueuePanel';
-import { WelcomeView } from './components/WelcomeView';
-import { GlassButton } from './components/liquid-glass/glass-button';
-import {
-  GlassDialog,
-  GlassDialogClose,
-  GlassDialogContent,
-  GlassDialogDescription,
-  GlassDialogFooter,
-  GlassDialogTitle,
-} from './components/liquid-glass/glass-dialog';
-import { GlassInput } from './components/liquid-glass/glass-input';
-import { GlassSlideToConfirm } from './components/liquid-glass/glass-slide-to-confirm';
+import { LibraryView } from './components/LibraryView';
+import { VideoVoiceoverStudio } from './components/VideoVoiceoverStudio';
+import { VocalWaveLogo } from './components/VocalWaveLogo';
+import { VoiceStudioView, type StudioGeneratePayload } from './components/VoiceStudioView';
+import { VoicesDirectoryView } from './components/VoicesDirectoryView';
+import { WelcomeOnboarding } from './components/WelcomeOnboarding';
+import { GlassStyles } from './components/liquid-glass/glass-layer';
 import { GlassToaster, toast } from './components/liquid-glass/glass-toast';
-import { exportTrackWav } from './lib/exportUtils';
-import {
-  deleteCloudPlaylist,
-  fetchCloudPlaylists,
-  fetchCloudUserProfile,
-  signInWithGoogle,
-  signOutAccount,
-  subscribeAuthState,
-  syncCloudPlaylist,
-  syncCloudUserProfile,
-  testConnection,
-} from './lib/firebase';
+import { PURPOSE_PRESETS } from './data/presets';
 import {
   deleteOfflinePlaylist,
   deleteTrackAudioIfUnused,
+  formatBytes,
   formatDuration,
   getTotalOfflineStorageBytes,
   getTrackAudioUrl,
   listOfflinePlaylists,
   loadActiveQueue,
-  loadCookies,
   loadOnboarding,
   loadPrefs,
   persistActiveQueue,
-  persistCookies,
   persistOnboarding,
   persistPrefs,
   saveOfflinePlaylist,
-  saveTrackAudio,
+  saveTrackAudioBlob,
 } from './lib/offlineDb';
+import {
+  generateSpeechWithRouter,
+  revokeManagedAudioUrl,
+} from './services/ttsRouter';
 import type {
-  BriefingCategory,
   BriefingTrack,
-  CookiePreferences,
-  LanguageCode,
+  GeminiVoice,
   OnboardingState,
   SavedOfflinePlaylist,
-  SynthesizeResponse,
 } from './types/briefing';
 
-type AppView = 'home' | 'studio' | 'playlist' | 'offline' | 'export' | 'privacy' | 'welcome';
+type AppView =
+  | 'home'
+  | 'studio'
+  | 'voiceovers'
+  | 'library'
+  | 'voices'
+  | 'policy'
+  | 'support'
+  | 'documentation'
+  | 'dev';
 
 const ROUTE_PATHS: Record<AppView, string> = {
   home: '/',
-  studio: '/create',
-  playlist: '/playlist',
-  offline: '/offline',
-  export: '/export',
-  privacy: '/privacy',
-  welcome: '/welcome',
+  studio: '/studio',
+  voiceovers: '/voiceovers',
+  library: '/library',
+  voices: '/voices',
+  policy: '/policy',
+  support: '/support',
+  documentation: '/documentation',
+  dev: '/dev',
 };
 
 const ROUTE_SEO: Record<AppView, { title: string; description: string }> = {
   home: {
-    title: 'VocalWave — AI Speech & Audio Briefing Studio',
+    title: 'VocalWave — Interactive 3D AI Voice & Video Studio',
     description:
-      'Turn articles, notes, and scripts into natural studio audio in 12 languages with voice auditioning, waveform playback, and offline playlists on VocalWave.',
+      'Explore VocalWave in interactive 3D: expressive AI voice synthesis, multi-provider failover, and timeline-synced video voiceovers.',
   },
   studio: {
-    title: 'Create Audio Briefing — VocalWave Studio',
+    title: 'Voice Generator — VocalWave AI Studio',
     description:
-      'Paste text, audition 5 studio voices, tune delivery style and stability, and generate 24kHz audio briefings step by step on VocalWave.',
+      'Generate studio AI voice narration with purpose presets, pause controls, and automatic multi-provider failover on VocalWave.',
   },
-  playlist: {
-    title: 'Listening Playlist & Waveform Player — VocalWave',
+  voiceovers: {
+    title: 'Video Voiceovers & Captions — VocalWave Studio',
     description:
-      'Reorder queued audio briefings, scrub live PCM waveforms, adjust speed up to 2.5x, and inspect synced transcripts in VocalWave.',
+      'Upload MP4, MOV, or WebM clips, trim timelines, sync AI voiceovers, style timed captions, and export SRT, VTT, or WebM.',
   },
-  offline: {
-    title: 'Offline Mixes & Cloud Library — VocalWave',
+  library: {
+    title: 'Local Audio Library — VocalWave',
     description:
-      'Manage locally cached WAV commute mixes and sync saved listening playlists across devices with VocalWave.',
+      'Manage locally cached AI voiceovers, organize saved mixes, rename clips, and export MP3, WAV, SRT, or VTT files.',
   },
-  export: {
-    title: 'Export WAV, SRT & Markdown — VocalWave',
+  voices: {
+    title: 'Studio Voice Directory — VocalWave',
     description:
-      'Download clean 24kHz WAV audio tracks, time-synced SRT subtitles, Markdown notes, and JSON playlist bundles from VocalWave.',
+      'Audition pre-cached studio voices instantly across genders, accents, and tones with zero wait.',
   },
-  privacy: {
-    title: 'Cookies & Offline Storage Preferences — VocalWave',
+  policy: {
+    title: 'Privacy Policy — VocalWave',
     description:
-      'Review and customize essential offline storage, voice preferences, and onboarding memory settings on VocalWave.',
+      'Review VocalWave local-first IndexedDB storage privacy and zero-tracking policy.',
   },
-  welcome: {
-    title: 'Welcome Setup — VocalWave Audio Studio',
+  support: {
+    title: 'Support Center — VocalWave',
     description:
-      'Configure your first-time listening preferences and offline storage choices before entering VocalWave Audio Studio.',
+      'Troubleshooting answers for voice synthesis, failover playback, and video voiceover exports.',
+  },
+  documentation: {
+    title: 'Documentation & Failover API — VocalWave',
+    description:
+      'Learn VocalWave voice controls, video caption workflows, and multi-provider circuit-breaker API routing.',
+  },
+  dev: {
+    title: 'Team Terminators — VocalWave Developers',
+    description:
+      'Meet Team Terminators in Pakistan, led by Atif Ubed, engineering VocalWave AI Voice & Video Studio.',
   },
 };
 
-function resolveViewFromPath(pathname: string, firstTime: boolean): AppView {
+function resolveViewFromPath(pathname: string): AppView {
   const clean = pathname.replace(/\/+$/, '') || '/';
-  if (firstTime) return 'welcome';
-  if (clean === '/create') return 'studio';
-  if (clean === '/playlist') return 'playlist';
-  if (clean === '/offline') return 'offline';
-  if (clean === '/export') return 'export';
-  if (clean === '/privacy') return 'privacy';
+  if (clean === '/studio' || clean === '/create') return 'studio';
+  if (clean === '/voiceovers') return 'voiceovers';
+  if (clean === '/library' || clean === '/playlist' || clean === '/offline') return 'library';
+  if (clean === '/voices') return 'voices';
+  if (clean === '/policy' || clean === '/privacy') return 'policy';
+  if (clean === '/support') return 'support';
+  if (clean === '/documentation' || clean === '/docs') return 'documentation';
+  if (clean === '/dev') return 'dev';
   return 'home';
 }
 
-const INITIAL_STEPS: GenerationStepStatus[] = [
-  { step: 1, label: 'Reading your text', detail: 'Checking text and language...', status: 'pending' },
-  { step: 2, label: 'Writing spoken script', detail: 'Preparing natural phrasing...', status: 'pending' },
-  { step: 3, label: 'Recording studio voice', detail: 'Synthesizing clear WAV audio...', status: 'pending' },
-  { step: 4, label: 'Saving offline audio', detail: 'Caching clip in local storage...', status: 'pending' },
+const PRIMARY_TABS: { id: AppView; label: string; path: string }[] = [
+  { id: 'home', label: 'Home', path: '/' },
+  { id: 'studio', label: 'Voice Generator', path: '/studio' },
+  { id: 'voiceovers', label: 'Voiceovers & Video', path: '/voiceovers' },
+  { id: 'library', label: 'Library', path: '/library' },
+  { id: 'voices', label: 'Voices', path: '/voices' },
 ];
 
 export default function App() {
   const initialPrefs = useMemo(() => loadPrefs(), []);
-  const [cookies, setCookies] = useState<CookiePreferences>(() => loadCookies());
-  const [onboarding, setOnboarding] = useState<OnboardingState>(() => loadOnboarding());
 
-  // Welcome & Cookies show automatically ONLY on the very first visit; resolves real URL routes
   const [activeView, setActiveView] = useState<AppView>(() => {
-    const ob = loadOnboarding();
-    const ck = loadCookies();
-    const firstTime = !ob.completed || !ck.consentTimestamp;
-    const view = resolveViewFromPath(window.location.pathname, firstTime);
+    const view = resolveViewFromPath(window.location.pathname);
     const targetPath = ROUTE_PATHS[view];
     if (window.location.pathname !== targetPath) {
       window.history.replaceState({ view }, '', targetPath);
@@ -160,277 +150,145 @@ export default function App() {
     return view;
   });
 
-  // Firebase Auth Readiness & User State
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
-
-  const [speed, setSpeed] = useState<number>(initialPrefs.speed);
-  const [mode, setMode] = useState(initialPrefs.mode);
-  const [voice, setVoice] = useState(initialPrefs.voice);
-  const [secondaryVoice, setSecondaryVoice] = useState(initialPrefs.secondaryVoice);
-  const [language, setLanguage] = useState<LanguageCode>(initialPrefs.language || 'en-US');
-  const [category, setCategory] = useState<BriefingCategory>(initialPrefs.category || 'Tech & AI');
-  const [targetMinutes, setTargetMinutes] = useState<number>(
-    [1, 2, 4].includes(initialPrefs.targetMinutes) ? initialPrefs.targetMinutes : 1
+  const [onboarding, setOnboarding] = useState<OnboardingState>(() => loadOnboarding());
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedVoiceFromCatalog, setSelectedVoiceFromCatalog] = useState<GeminiVoice | undefined>(
+    undefined
   );
-  const [autoAdvance, setAutoAdvance] = useState(true);
 
-  const [queue, setQueue] = useState<BriefingTrack[]>(() => loadActiveQueue());
+  // Library & Preferences State (100% local IndexedDB + localStorage)
+  const [tracks, setTracks] = useState<BriefingTrack[]>(() => loadActiveQueue());
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(() => {
     const saved = loadActiveQueue();
     return saved[0]?.id ?? null;
   });
-
-  const [libraryTab, setLibraryTab] = useState<'queue' | 'offline'>('queue');
-  const [savedPlaylists, setSavedPlaylists] = useState<SavedOfflinePlaylist[]>([]);
+  const [playlists, setPlaylists] = useState<SavedOfflinePlaylist[]>([]);
   const [totalOfflineBytes, setTotalOfflineBytes] = useState(0);
 
-  // Step-by-step streaming generation state
-  const generationAbortRef = useRef<AbortController | null>(null);
-  const [generationState, setGenerationState] = useState<GenerationProgressState>({
-    isGenerating: false,
-    steps: [],
-    errorMessage: null,
-  });
-
-  // Audio Engine State
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const activeObjectUrlRef = useRef<string | null>(null);
-  const isSeekingRef = useRef(false);
-  const speedRef = useRef(speed);
-  const volumeRef = useRef(0.9);
-
+  // Floating Audio Player State
+  const [speed, setSpeed] = useState<number>(initialPrefs.speed || 1.0);
+  const [volume, setVolume] = useState<number>(0.9);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(0.9);
 
-  // Dialog States
-  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
-  const [playlistName, setPlaylistName] = useState('');
-  const [clearDialogOpen, setClearDialogOpen] = useState(false);
-  const [transcriptTrack, setTranscriptTrack] = useState<BriefingTrack | null>(null);
-
-  const currentTrackIndex = useMemo(
-    () => queue.findIndex((t) => t.id === currentTrackId),
-    [queue, currentTrackId]
-  );
-  const currentTrack = currentTrackIndex >= 0 ? queue[currentTrackIndex] : null;
-
-  const refreshOfflineLibrary = useCallback(async (cloudUid?: string) => {
+  // Right-Side Chrome-Style Docked & Resizable Generation Side Panel
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
-      const [localLists, bytes] = await Promise.all([
+      const saved = Number(localStorage.getItem('vw_sidebar_width'));
+      if (Number.isFinite(saved) && saved >= 280 && saved <= 620) return saved;
+    } catch {
+      // ignore
+    }
+    return 380;
+  });
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationSteps, setGenerationSteps] = useState<GenerationStepLog[]>([]);
+  const [resultTrack, setResultTrack] = useState<BriefingTrack | null>(null);
+  const [resultSavedToLibrary, setResultSavedToLibrary] = useState(false);
+
+  const isDesktopSplit = viewportWidth >= 768;
+  const maxSidebarWidth = Math.max(280, Math.min(620, viewportWidth - 400));
+  const clampedSidebarWidth = Math.min(Math.max(sidebarWidth, 280), maxSidebarWidth);
+  const dockedRightPx = sidebarOpen && isDesktopSplit ? clampedSidebarWidth : 0;
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleSidebarWidthChange = useCallback((nextWidth: number) => {
+    setSidebarWidth(nextWidth);
+    try {
+      localStorage.setItem('vw_sidebar_width', String(nextWidth));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Instant Demo Audio State
+  const [playingDemoVoiceId, setPlayingDemoVoiceId] = useState<string | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const demoAudioRef = useRef<HTMLAudioElement | null>(null);
+  const workspaceScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeObjectUrlRef = useRef<string | null>(null);
+  const isSeekingRef = useRef(false);
+  const speedRef = useRef(speed);
+  const volumeRef = useRef(volume);
+
+  const currentTrack = useMemo(
+    () => tracks.find((t) => t.id === currentTrackId) || (resultTrack?.id === currentTrackId ? resultTrack : null),
+    [tracks, resultTrack, currentTrackId]
+  );
+
+  const refreshLibraryMetrics = useCallback(async () => {
+    try {
+      const [lists, bytes] = await Promise.all([
         listOfflinePlaylists(),
         getTotalOfflineStorageBytes(),
       ]);
-
-      if (cloudUid) {
-        try {
-          const cloudLists = await fetchCloudPlaylists(cloudUid);
-          const mergedMap = new Map<string, SavedOfflinePlaylist>();
-          for (const pl of cloudLists) {
-            mergedMap.set(pl.id, pl);
-          }
-          for (const pl of localLists) {
-            mergedMap.set(pl.id, pl);
-          }
-          const merged = Array.from(mergedMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-          setSavedPlaylists(merged);
-          setTotalOfflineBytes(bytes);
-          return;
-        } catch (err) {
-          console.warn('Cloud playlist sync fallback to local:', err);
-        }
-      }
-
-      setSavedPlaylists(localLists);
+      setPlaylists(lists);
       setTotalOfflineBytes(bytes);
     } catch (err) {
-      console.error('Failed to read offline library:', err);
+      console.warn('Local library read skipped:', err);
     }
   }, []);
-
-  // Validate Firestore connectivity once at startup
-  useEffect(() => {
-    testConnection().catch(() => {});
-  }, []);
-
-  // Subscribe to Firebase Authentication state
-  useEffect(() => {
-    const unsubscribe = subscribeAuthState((nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, []);
-
-  // Hydrate cloud profile & playlists once signed in
-  const lastHydratedUidRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      lastHydratedUidRef.current = null;
-      refreshOfflineLibrary();
-      return;
-    }
-
-    if (lastHydratedUidRef.current === user.uid) return;
-    lastHydratedUidRef.current = user.uid;
-
-    (async () => {
-      try {
-        const cloudProfile = await fetchCloudUserProfile(user.uid);
-        if (cloudProfile) {
-          const nextOb: OnboardingState = {
-            completed: cloudProfile.onboardingCompleted,
-            referralSource: cloudProfile.referralSource || '',
-            referralDetail: cloudProfile.referralDetail || '',
-            preferredCategory: cloudProfile.preferredCategory || 'Tech & AI',
-          };
-          const nextCookies: CookiePreferences = {
-            essential: true,
-            preferences: Boolean(cloudProfile.cookies?.preferences ?? true),
-            analytics: Boolean(cloudProfile.cookies?.analytics ?? false),
-            consentTimestamp: cloudProfile.cookies?.consentTimestamp ?? Date.now(),
-          };
-          setOnboarding(nextOb);
-          persistOnboarding(nextOb);
-          setCookies(nextCookies);
-          persistCookies(nextCookies);
-
-          if (cloudProfile.prefs) {
-            setSpeed(cloudProfile.prefs.speed || 1.0);
-            setMode(cloudProfile.prefs.mode || 'briefing');
-            setVoice(cloudProfile.prefs.voice || 'Kore');
-            setSecondaryVoice(cloudProfile.prefs.secondaryVoice || 'Puck');
-            setLanguage((cloudProfile.prefs.language as LanguageCode) || 'en-US');
-            setCategory(cloudProfile.prefs.category || 'Tech & AI');
-            setTargetMinutes(
-              [1, 2, 4].includes(cloudProfile.prefs.targetMinutes)
-                ? cloudProfile.prefs.targetMinutes
-                : 1
-            );
-            persistPrefs(cloudProfile.prefs);
-          }
-          if (cloudProfile.onboardingCompleted && cloudProfile.cookies?.consentTimestamp) {
-            setActiveView((curr) => {
-              if (curr === 'welcome') {
-                window.history.replaceState({ view: 'home' }, '', ROUTE_PATHS.home);
-                return 'home';
-              }
-              return curr;
-            });
-          }
-        } else {
-          // Seed new cloud profile from local first-time choices
-          await syncCloudUserProfile(user, onboarding, cookies, {
-            theme: 'dark',
-            speed,
-            voice,
-            secondaryVoice,
-            mode,
-            language,
-            category,
-            targetMinutes,
-          });
-        }
-      } catch (err) {
-        console.warn('Cloud profile load skipped:', err);
-      }
-      await refreshOfflineLibrary(user.uid);
-    })();
-  }, [
-    authReady,
-    user,
-    refreshOfflineLibrary,
-    onboarding,
-    cookies,
-    speed,
-    voice,
-    secondaryVoice,
-    mode,
-    language,
-    category,
-    targetMinutes,
-  ]);
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
-  }, []);
-
-  // Persist local preferences + debounced cloud profile sync (skipping no-ops)
-  const lastCloudPrefsKeyRef = useRef<string>('');
-  useEffect(() => {
-    const nextPrefs = {
-      theme: 'dark' as const,
-      speed,
-      voice,
-      secondaryVoice,
-      mode,
-      language,
-      category,
-      targetMinutes,
-    };
-    if (cookies.preferences) {
-      persistPrefs(nextPrefs);
-    }
-
-    if (!user || !authReady) return;
-    const key = JSON.stringify({ nextPrefs, onboarding, cookies });
-    if (lastCloudPrefsKeyRef.current === key) return;
-
-    const timer = setTimeout(() => {
-      lastCloudPrefsKeyRef.current = key;
-      syncCloudUserProfile(user, onboarding, cookies, nextPrefs).catch(() => {});
-    }, 1500);
-
-    return () => clearTimeout(timer);
-  }, [
-    user,
-    authReady,
-    cookies,
-    onboarding,
-    speed,
-    voice,
-    secondaryVoice,
-    mode,
-    language,
-    category,
-    targetMinutes,
-  ]);
+    refreshLibraryMetrics();
+  }, [refreshLibraryMetrics]);
 
   useEffect(() => {
-    persistActiveQueue(queue);
-  }, [queue]);
+    persistActiveQueue(tracks);
+  }, [tracks]);
 
-  // Keep refs updated without recreating audio loader
+  useEffect(() => {
+    persistPrefs({ ...initialPrefs, speed });
+  }, [initialPrefs, speed]);
+
   useEffect(() => {
     speedRef.current = speed;
-    const el = audioRef.current;
-    if (el) {
-      el.playbackRate = speed;
-      el.preservesPitch = true;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = speed;
+      audioRef.current.preservesPitch = true;
     }
   }, [speed]);
 
   useEffect(() => {
     volumeRef.current = volume;
-    const el = audioRef.current;
-    if (el) {
-      el.volume = volume;
+    if (audioRef.current) {
+      audioRef.current.volume = volume;
+    }
+    if (demoAudioRef.current) {
+      demoAudioRef.current.volume = volume;
     }
   }, [volume]);
 
-  const loadTrackAudioIntoElement = useCallback(
+  const stopDemoAudio = useCallback(() => {
+    const demoEl = demoAudioRef.current;
+    if (demoEl) {
+      demoEl.pause();
+      demoEl.currentTime = 0;
+    }
+    setPlayingDemoVoiceId(null);
+  }, []);
+
+  const loadTrackIntoPlayer = useCallback(
     async (track: BriefingTrack | null, autoPlay: boolean) => {
       const el = audioRef.current;
       if (!el) return;
 
       el.pause();
-
       if (activeObjectUrlRef.current) {
-        URL.revokeObjectURL(activeObjectUrlRef.current);
+        revokeManagedAudioUrl(activeObjectUrlRef.current);
         activeObjectUrlRef.current = null;
       }
 
@@ -443,10 +301,17 @@ export default function App() {
         return;
       }
 
+      if (track.usedBrowserFallback) {
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setDuration(track.durationSec || 0);
+        return;
+      }
+
       const url = await getTrackAudioUrl(track.id);
       if (!url) {
-        toast.error('Offline audio missing', {
-          description: 'Create this briefing again to restore WAV playback.',
+        toast.error('Local audio missing', {
+          description: 'Generate this script again to restore playback.',
         });
         setIsPlaying(false);
         return;
@@ -462,440 +327,67 @@ export default function App() {
       setDuration(track.durationSec || 0);
 
       if (autoPlay) {
+        stopDemoAudio();
         try {
           await el.play();
           setIsPlaying(true);
         } catch {
           setIsPlaying(false);
-          toast('Ready to play', {
-            description: 'Tap Play in the Audio Player to start listening.',
-          });
         }
       } else {
         setIsPlaying(false);
       }
     },
-    []
+    [stopDemoAudio]
   );
 
-  const mountedTrackLoadedRef = useRef(false);
+  // Load first track cleanly on mount without auto-playing
+  const initialLoadedRef = useRef(false);
   useEffect(() => {
-    if (mountedTrackLoadedRef.current) return;
-    mountedTrackLoadedRef.current = true;
+    if (initialLoadedRef.current) return;
+    initialLoadedRef.current = true;
     if (currentTrack) {
-      loadTrackAudioIntoElement(currentTrack, false);
+      loadTrackIntoPlayer(currentTrack, false);
     }
-  }, [currentTrack, loadTrackAudioIntoElement]);
+  }, [currentTrack, loadTrackIntoPlayer]);
 
+  // Clean up object URLs on unmount
   useEffect(() => {
     return () => {
       if (activeObjectUrlRef.current) {
-        URL.revokeObjectURL(activeObjectUrlRef.current);
+        revokeManagedAudioUrl(activeObjectUrlRef.current);
+        activeObjectUrlRef.current = null;
       }
     };
   }, []);
 
-  const handleSelectTrack = useCallback(
-    async (trackId: string, autoPlay = true) => {
-      const target = queue.find((t) => t.id === trackId) || null;
-      setCurrentTrackId(trackId);
-      await loadTrackAudioIntoElement(target, autoPlay);
-    },
-    [queue, loadTrackAudioIntoElement]
-  );
-
-  const handleTogglePlay = async () => {
-    const el = audioRef.current;
-    if (!el || !currentTrack) return;
-
-    if (!el.src || el.readyState === 0) {
-      await loadTrackAudioIntoElement(currentTrack, true);
-      return;
+  const handleNavigate = useCallback((view: AppView, replace = false) => {
+    setActiveView(view);
+    setMobileMenuOpen(false);
+    const targetPath = ROUTE_PATHS[view];
+    if (window.location.pathname !== targetPath) {
+      if (replace) {
+        window.history.replaceState({ view }, '', targetPath);
+      } else {
+        window.history.pushState({ view }, '', targetPath);
+      }
     }
-
-    if (!el.paused) {
-      el.pause();
-      setIsPlaying(false);
+    if (workspaceScrollRef.current) {
+      workspaceScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
-      try {
-        el.playbackRate = speedRef.current;
-        el.preservesPitch = true;
-        el.volume = volumeRef.current;
-        await el.play();
-        setIsPlaying(true);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to play audio.';
-        toast.error('Audio playback failed', { description: msg });
-      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  };
+  }, []);
 
-  const handleSeek = (time: number) => {
-    const el = audioRef.current;
-    if (!el || !currentTrack) return;
-    isSeekingRef.current = true;
-    el.currentTime = time;
-    setCurrentTime(time);
-    setTimeout(() => {
-      isSeekingRef.current = false;
-    }, 150);
-  };
-
-  const handleSkipBy = (deltaSec: number) => {
-    const el = audioRef.current;
-    if (!el || !currentTrack) return;
-    const maxDur = el.duration || currentTrack.durationSec || 0;
-    const next = Math.max(0, Math.min(maxDur, el.currentTime + deltaSec));
-    el.currentTime = next;
-    setCurrentTime(next);
-  };
-
-  const handleNextTrack = useCallback(async () => {
-    if (currentTrackIndex < 0 || currentTrackIndex >= queue.length - 1) return;
-    const next = queue[currentTrackIndex + 1];
-    setCurrentTrackId(next.id);
-    await loadTrackAudioIntoElement(next, true);
-  }, [currentTrackIndex, queue, loadTrackAudioIntoElement]);
-
-  const handlePreviousTrack = useCallback(async () => {
-    const el = audioRef.current;
-    if (el && el.currentTime > 4) {
-      el.currentTime = 0;
-      setCurrentTime(0);
-      return;
-    }
-    if (currentTrackIndex > 0) {
-      const prev = queue[currentTrackIndex - 1];
-      setCurrentTrackId(prev.id);
-      await loadTrackAudioIntoElement(prev, isPlaying);
-    }
-  }, [currentTrackIndex, queue, isPlaying, loadTrackAudioIntoElement]);
-
-  const handleAudioEnded = () => {
-    if (autoAdvance && currentTrackIndex >= 0 && currentTrackIndex < queue.length - 1) {
-      handleNextTrack();
-    } else {
-      setIsPlaying(false);
-    }
-  };
-
-  const handleCancelGeneration = () => {
-    generationAbortRef.current?.abort();
-  };
-
-  const handleDismissProgress = () => {
-    setGenerationState({ isGenerating: false, steps: [], errorMessage: null });
-  };
-
-  const handleGenerateBriefing = async (req: ComposeRequest) => {
-    generationAbortRef.current?.abort();
-    const controller = new AbortController();
-    generationAbortRef.current = controller;
-
-    const timeoutId = setTimeout(() => controller.abort(), 110000);
-
-    setGenerationState({
-      isGenerating: true,
-      errorMessage: null,
-      steps: INITIAL_STEPS.map((s, idx) => ({
-        ...s,
-        status: idx === 0 ? 'active' : 'pending',
-      })),
-    });
-
-    try {
-      const res = await fetch('/api/briefing/synthesize-stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req),
-        signal: controller.signal,
-      });
-
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({ error: 'Failed to create briefing.' }));
-        throw new Error(errBody.error || 'Failed to create audio briefing.');
-      }
-
-      const reader = res.body?.getReader();
-      if (!reader) {
-        throw new Error('Streaming response unavailable.');
-      }
-
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let finalPayload: SynthesizeResponse | null = null;
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        let newlineIndex = buffer.indexOf('\n');
-        while (newlineIndex !== -1) {
-          const rawLine = buffer.slice(0, newlineIndex).trim();
-          buffer = buffer.slice(newlineIndex + 1);
-          newlineIndex = buffer.indexOf('\n');
-
-          if (!rawLine) continue;
-          const evt = JSON.parse(rawLine) as
-            | { type: 'progress'; step: number; label: string; detail: string }
-            | { type: 'complete'; data: SynthesizeResponse }
-            | { type: 'error'; error: string };
-
-          if (evt.type === 'progress') {
-            setGenerationState((prev) => ({
-              isGenerating: true,
-              errorMessage: null,
-              steps: (prev.steps.length ? prev.steps : INITIAL_STEPS).map((item) => {
-                if (item.step < evt.step) {
-                  return { ...item, status: 'done' };
-                }
-                if (item.step === evt.step) {
-                  return {
-                    ...item,
-                    label: evt.label || item.label,
-                    detail: evt.detail || item.detail,
-                    status: 'active',
-                  };
-                }
-                return { ...item, status: 'pending' };
-              }),
-            }));
-          } else if (evt.type === 'error') {
-            throw new Error(evt.error || 'Could not create audio.');
-          } else if (evt.type === 'complete') {
-            finalPayload = evt.data;
-          }
-        }
-      }
-
-      if (!finalPayload) {
-        throw new Error('Audio stream finished without returning audio.');
-      }
-
-      const id = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await saveTrackAudio(id, finalPayload.audioBase64, finalPayload.mimeType || 'audio/wav');
-
-      const newTrack: BriefingTrack = {
-        id,
-        title: finalPayload.title,
-        summary: finalPayload.summary,
-        keyTakeaways: finalPayload.keyTakeaways || [],
-        scriptText: finalPayload.scriptText,
-        turns: finalPayload.turns,
-        mode: finalPayload.mode,
-        voice: finalPayload.voice,
-        secondaryVoice: finalPayload.secondaryVoice,
-        language: finalPayload.language || req.language,
-        category: (finalPayload.category as BriefingCategory) || req.category,
-        durationSec: finalPayload.durationSec,
-        byteLength: finalPayload.byteLength,
-        coverUrl: '',
-        createdAt: Date.now(),
-        hasOfflineAudio: true,
-      };
-
-      setQueue((prev) => [...prev, newTrack]);
-      await refreshOfflineLibrary(user?.uid);
-
-      if (!currentTrackId) {
-        setCurrentTrackId(newTrack.id);
-        await loadTrackAudioIntoElement(newTrack, true);
-      }
-
-      setGenerationState((prev) => ({
-        isGenerating: false,
-        errorMessage: null,
-        steps: prev.steps.map((s) => ({
-          ...s,
-          status: 'done',
-          detail: s.step === 4 ? `${newTrack.title} is ready to play` : s.detail,
-        })),
-      }));
-
-      toast.success('Added to playlist', {
-        description: `${newTrack.title} · ${formatDuration(newTrack.durationSec)}`,
-      });
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      const msg = isAbort
-        ? 'Canceled or timed out. Try a shorter length or Quick Summary.'
-        : err instanceof Error
-          ? err.message
-          : 'Failed to generate audio briefing.';
-
-      setGenerationState((prev) => ({
-        isGenerating: false,
-        errorMessage: msg,
-        steps: prev.steps.map((s) =>
-          s.status === 'active' ? { ...s, status: 'error', detail: msg } : s
-        ),
-      }));
-
-      toast.error(isAbort ? 'Generation canceled' : 'Could not create audio', {
-        description: msg,
-      });
-      throw new Error(msg);
-    } finally {
-      clearTimeout(timeoutId);
-      if (generationAbortRef.current === controller) {
-        generationAbortRef.current = null;
-      }
-    }
-  };
-
-  const handleReorderQueue = (fromIndex: number, toIndex: number) => {
-    setQueue((prev) => {
-      if (
-        fromIndex < 0 ||
-        toIndex < 0 ||
-        fromIndex >= prev.length ||
-        toIndex >= prev.length ||
-        fromIndex === toIndex
-      ) {
-        return prev;
-      }
-      const next = [...prev];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
-      return next;
-    });
-  };
-
-  const handleDeleteTrack = (trackId: string) => {
-    const index = queue.findIndex((t) => t.id === trackId);
-    if (index === -1) return;
-    const removed = queue[index];
-    const remaining = queue.filter((t) => t.id !== trackId);
-
-    setQueue(remaining);
-
-    if (currentTrackId === trackId) {
-      const fallback = remaining[index] ?? remaining[index - 1] ?? null;
-      setCurrentTrackId(fallback?.id ?? null);
-      loadTrackAudioIntoElement(fallback, false);
-    }
-
-    let undone = false;
-    toast('Removed from playlist', {
-      description: removed.title,
-      action: {
-        label: 'Undo',
-        onAction: () => {
-          undone = true;
-          setQueue((curr) => {
-            const copy = [...curr];
-            copy.splice(Math.min(index, copy.length), 0, removed);
-            return copy;
-          });
-        },
-      },
-    });
-
-    setTimeout(() => {
-      if (undone) return;
-      const activeIds = new Set(remaining.map((t) => t.id));
-      deleteTrackAudioIfUnused(trackId, activeIds).then(() => refreshOfflineLibrary(user?.uid));
-    }, 6500);
-  };
-
-  const handleDownloadTrack = async (track: BriefingTrack) => {
-    const ok = await exportTrackWav(track);
-    if (!ok) {
-      toast.error('Offline WAV audio unavailable.');
-      return;
-    }
-    toast.success('Exported WAV audio', { description: track.title });
-  };
-
-  const handleConfirmSaveOffline = async () => {
-    if (queue.length === 0) return;
-    const defaultName = `Commute Mix · ${new Date().toLocaleDateString()}`;
-    const saved = await saveOfflinePlaylist(playlistName || defaultName, queue);
-    if (user) {
-      syncCloudPlaylist(user.uid, saved).catch((err) => {
-        console.warn('Cloud playlist upload failed:', err);
-      });
-    }
-    setPlaylistName('');
-    setSaveDialogOpen(false);
-    setLibraryTab('offline');
-    handleNavigate('offline');
-    await refreshOfflineLibrary(user?.uid);
-    toast.success(user ? 'Saved offline & synced' : 'Saved for offline listening', {
-      description: `${saved.name} (${saved.tracks.length} tracks)`,
-    });
-  };
-
-  const handleConfirmClearQueue = async () => {
-    const oldQueue = [...queue];
-    setQueue([]);
-    setCurrentTrackId(null);
-    await loadTrackAudioIntoElement(null, false);
-    for (const t of oldQueue) {
-      await deleteTrackAudioIfUnused(t.id, new Set());
-    }
-    await refreshOfflineLibrary(user?.uid);
-    setClearDialogOpen(false);
-    toast('Playlist cleared');
-  };
-
-  const handleLoadOfflinePlaylist = async (playlist: SavedOfflinePlaylist) => {
-    setQueue(playlist.tracks);
-    setLibraryTab('queue');
-    handleNavigate('playlist');
-    if (playlist.tracks.length > 0) {
-      const first = playlist.tracks[0];
-      setCurrentTrackId(first.id);
-      await loadTrackAudioIntoElement(first, true);
-    }
-    toast.success('Loaded saved mix', { description: playlist.name });
-  };
-
-  const handleDeleteOfflinePlaylist = async (playlistId: string) => {
-    const activeIds = new Set(queue.map((t) => t.id));
-    await deleteOfflinePlaylist(playlistId, activeIds);
-    if (user) {
-      deleteCloudPlaylist(user.uid, playlistId).catch(() => {});
-    }
-    await refreshOfflineLibrary(user?.uid);
-    toast('Saved mix deleted');
-  };
-
-  const handleNavigate = useCallback(
-    (view: AppView, replace = false) => {
-      setActiveView(view);
-      if (view === 'playlist') setLibraryTab('queue');
-      if (view === 'offline') setLibraryTab('offline');
-      const targetPath = ROUTE_PATHS[view];
-      if (window.location.pathname !== targetPath) {
-        if (replace) {
-          window.history.replaceState({ view }, '', targetPath);
-        } else {
-          window.history.pushState({ view }, '', targetPath);
-        }
-      }
-      if (view === 'home') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    },
-    []
-  );
-
-  // Listen to browser Back / Forward navigation
   useEffect(() => {
     const onPopState = () => {
-      const firstTime = !onboarding.completed || !cookies.consentTimestamp;
-      const view = resolveViewFromPath(window.location.pathname, firstTime);
-      setActiveView(view);
-      if (view === 'playlist') setLibraryTab('queue');
-      if (view === 'offline') setLibraryTab('offline');
+      setActiveView(resolveViewFromPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [onboarding.completed, cookies.consentTimestamp]);
+  }, []);
 
-  // Synchronize per-route SEO title, meta descriptions, canonical link, and social cards
+  // Sync per-route SEO meta tags & canonical URL
   useEffect(() => {
     const meta = ROUTE_SEO[activeView];
     document.title = meta.title;
@@ -927,131 +419,313 @@ export default function App() {
     canonicalEl.href = canonicalUrl;
   }, [activeView]);
 
-  const handleCompleteOnboarding = (
-    nextOnboarding: OnboardingState,
-    nextCookies: CookiePreferences
-  ) => {
-    setOnboarding(nextOnboarding);
-    persistOnboarding(nextOnboarding);
-    setCookies(nextCookies);
-    persistCookies(nextCookies);
+  const handlePlayDemoVoice = useCallback(
+    async (voiceId: GeminiVoice, demoUrl: string) => {
+      const demoEl = demoAudioRef.current;
+      if (!demoEl) return;
 
-    if (nextOnboarding.preferredCategory) {
-      setCategory(nextOnboarding.preferredCategory);
+      if (playingDemoVoiceId === voiceId && !demoEl.paused) {
+        stopDemoAudio();
+        return;
+      }
+
+      // Pause floating player if currently active
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+      }
+
+      demoEl.src = demoUrl;
+      demoEl.volume = volumeRef.current;
+      setPlayingDemoVoiceId(voiceId);
+
+      try {
+        await demoEl.play();
+      } catch {
+        setPlayingDemoVoiceId(null);
+        toast.error('Could not play voice sample');
+      }
+    },
+    [playingDemoVoiceId, stopDemoAudio]
+  );
+
+  const handleSelectTrack = useCallback(
+    async (trackId: string, autoPlay = true) => {
+      const target =
+        tracks.find((t) => t.id === trackId) ||
+        (resultTrack?.id === trackId ? resultTrack : null);
+      setCurrentTrackId(trackId);
+      await loadTrackIntoPlayer(target, autoPlay);
+    },
+    [tracks, resultTrack, loadTrackIntoPlayer]
+  );
+
+  const handleTogglePlay = useCallback(async () => {
+    const el = audioRef.current;
+    if (!el || !currentTrack) return;
+
+    if (currentTrack.usedBrowserFallback) {
+      toast('Browser Fallback track', {
+        description: 'Generate again while online to play and export studio audio.',
+      });
+      return;
     }
 
-    if (user) {
-      syncCloudUserProfile(user, nextOnboarding, nextCookies, {
-        theme: 'dark',
-        speed,
-        voice,
-        secondaryVoice,
-        mode,
-        language,
-        category: nextOnboarding.preferredCategory || category,
-        targetMinutes,
-      }).catch(() => {});
+    if (!el.src || el.readyState === 0) {
+      await loadTrackIntoPlayer(currentTrack, true);
+      return;
     }
 
-    handleNavigate('home', true);
-    toast.success('Welcome to VocalWave', {
-      description: nextOnboarding.referralSource
-        ? `Thanks for letting us know (${nextOnboarding.referralSource}).`
-        : 'Ready to explore VocalWave.',
+    if (!el.paused) {
+      el.pause();
+      setIsPlaying(false);
+    } else {
+      stopDemoAudio();
+      try {
+        el.playbackRate = speedRef.current;
+        el.preservesPitch = true;
+        el.volume = volumeRef.current;
+        await el.play();
+        setIsPlaying(true);
+      } catch {
+        toast.error('Playback failed');
+      }
+    }
+  }, [currentTrack, loadTrackIntoPlayer, stopDemoAudio]);
+
+  const handleSeek = (sec: number) => {
+    const el = audioRef.current;
+    if (!el || !currentTrack) return;
+    isSeekingRef.current = true;
+    el.currentTime = sec;
+    setCurrentTime(sec);
+    setTimeout(() => {
+      isSeekingRef.current = false;
+    }, 150);
+  };
+
+  const handleSkipBy = (deltaSec: number) => {
+    const el = audioRef.current;
+    if (!el || !currentTrack) return;
+    const maxDur = el.duration || currentTrack.durationSec || 0;
+    const next = Math.max(0, Math.min(maxDur, el.currentTime + deltaSec));
+    el.currentTime = next;
+    setCurrentTime(next);
+  };
+
+  // Multi-Provider Failover Voice Generation wired to Right-Side Sidebar
+  const handleGenerateVoice = async (payload: StudioGeneratePayload) => {
+    stopDemoAudio();
+    setSidebarOpen(true);
+    setIsGenerating(true);
+    setResultTrack(null);
+    setResultSavedToLibrary(false);
+    setGenerationSteps([
+      { id: 'step-0', text: 'Analyzing script, pauses, and tone...', status: 'active' },
+    ]);
+
+    const pushStep = (text: string) => {
+      setGenerationSteps((prev) => {
+        if (prev.length > 0 && prev[prev.length - 1].text === text) return prev;
+        return [
+          ...prev.map((s) => ({ ...s, status: 'done' as const })),
+          { id: `step-${prev.length}`, text, status: 'active' as const },
+        ];
+      });
+    };
+
+    try {
+      const result = await generateSpeechWithRouter({
+        text: payload.text,
+        voiceId: payload.voiceId,
+        language: payload.language,
+        deliveryStyle: payload.deliveryStyle,
+        emotion: payload.emotion,
+        stability: payload.stability,
+        speed: payload.speed,
+        pitch: payload.pitch,
+        backgroundSound: payload.backgroundSound,
+        backgroundVolume: payload.backgroundVolume,
+        globalTimeoutMs: 90000,
+        onStatusUpdate: (stepMessage) => pushStep(stepMessage),
+      });
+
+      const id = `vw_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const presetCategory =
+        PURPOSE_PRESETS.find((p) => p.id === payload.purpose)?.category || 'YouTube';
+
+      if (result.blob) {
+        await saveTrackAudioBlob(id, result.blob);
+      }
+      if (result.audioUrl) {
+        // Released cleanly because playback reads from managed IndexedDB blob URL
+        revokeManagedAudioUrl(result.audioUrl);
+      }
+
+      const generatedTrack: BriefingTrack = {
+        id,
+        title: payload.title,
+        summary: payload.text.slice(0, 140),
+        keyTakeaways: [],
+        scriptText: payload.text,
+        mode: 'verbatim',
+        voice: payload.voiceId,
+        language: payload.language,
+        category: presetCategory,
+        emotion: payload.emotion,
+        purpose: payload.purpose,
+        providerUsed: result.providerUsed,
+        usedBrowserFallback: result.usedBrowserFallback,
+        mimeType: result.blob?.type || 'audio/mpeg',
+        durationSec: result.durationSec,
+        byteLength: result.blob?.size || 0,
+        coverUrl: '',
+        createdAt: Date.now(),
+        hasOfflineAudio: Boolean(result.blob),
+      };
+
+      setGenerationSteps((prev) => [
+        ...prev.map((s) => ({ ...s, status: 'done' as const })),
+        {
+          id: 'step-complete',
+          text: result.usedBrowserFallback
+            ? 'Played via Browser Fallback (Export unavailable)'
+            : `Audio mastered via ${result.providerUsed}`,
+          status: 'done',
+        },
+      ]);
+
+      setResultTrack(generatedTrack);
+      setCurrentTrackId(generatedTrack.id);
+
+      // Auto-save to local library list so user never loses recent work, while keeping explicit Save to Library feedback
+      setTracks((prev) => [generatedTrack, ...prev]);
+      setResultSavedToLibrary(true);
+      await refreshLibraryMetrics();
+
+      if (!result.usedBrowserFallback) {
+        await loadTrackIntoPlayer(generatedTrack, true);
+      }
+
+      toast.success('Voiceover ready', {
+        description: `${generatedTrack.title} · ${formatDuration(generatedTrack.durationSec)}`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to generate voiceover.';
+      setGenerationSteps((prev) => [
+        ...prev.map((s) => ({ ...s, status: 'done' as const })),
+        { id: 'step-err', text: msg, status: 'done' },
+      ]);
+      toast.error('Voice generation interrupted', { description: msg });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleRenameTrack = (trackId: string, nextTitle: string) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, title: nextTitle } : t)));
+    setResultTrack((prev) => (prev && prev.id === trackId ? { ...prev, title: nextTitle } : prev));
+  };
+
+  const handleSaveResultToLibrary = (track: BriefingTrack) => {
+    setTracks((prev) => {
+      if (prev.some((t) => t.id === track.id)) return prev;
+      return [track, ...prev];
+    });
+    setResultSavedToLibrary(true);
+    refreshLibraryMetrics();
+    toast.success('Saved to Local Library', { description: track.title });
+  };
+
+  const handleDeleteTrack = async (trackId: string) => {
+    const remaining = tracks.filter((t) => t.id !== trackId);
+    setTracks(remaining);
+
+    if (currentTrackId === trackId) {
+      const next = remaining[0] ?? null;
+      setCurrentTrackId(next?.id ?? null);
+      await loadTrackIntoPlayer(next, false);
+    }
+    if (resultTrack?.id === trackId) {
+      setResultTrack(null);
+    }
+
+    const activeIds = new Set(remaining.map((t) => t.id));
+    await deleteTrackAudioIfUnused(trackId, activeIds);
+    await refreshLibraryMetrics();
+    toast('Clip deleted and local audio freed');
+  };
+
+  const handleClearAllTracks = async () => {
+    const oldTracks = [...tracks];
+    setTracks([]);
+    setCurrentTrackId(null);
+    setResultTrack(null);
+    await loadTrackIntoPlayer(null, false);
+    for (const t of oldTracks) {
+      await deleteTrackAudioIfUnused(t.id, new Set());
+    }
+    await refreshLibraryMetrics();
+    toast('Local clips cleared');
+  };
+
+  const handleSaveMix = async (name: string) => {
+    if (tracks.length === 0) return;
+    const saved = await saveOfflinePlaylist(name, tracks);
+    await refreshLibraryMetrics();
+    toast.success('Saved offline mix', {
+      description: `${saved.name} (${saved.tracks.length} clips)`,
     });
   };
 
-  const handleSkipOnboarding = () => {
-    const nextOnboarding: OnboardingState = { ...onboarding, completed: true };
-    const nextCookies: CookiePreferences = {
-      essential: true,
-      preferences: true,
-      analytics: false,
-      consentTimestamp: Date.now(),
-    };
-    setOnboarding(nextOnboarding);
-    persistOnboarding(nextOnboarding);
-    setCookies(nextCookies);
-    persistCookies(nextCookies);
-    handleNavigate('home', true);
-  };
-
-  const handleSaveCookies = (next: CookiePreferences) => {
-    setCookies(next);
-    persistCookies(next);
-    if (user) {
-      syncCloudUserProfile(user, onboarding, next, {
-        theme: 'dark',
-        speed,
-        voice,
-        secondaryVoice,
-        mode,
-        language,
-        category,
-        targetMinutes,
-      }).catch(() => {});
+  const handleLoadPlaylist = async (playlist: SavedOfflinePlaylist) => {
+    setTracks(playlist.tracks);
+    if (playlist.tracks.length > 0) {
+      setCurrentTrackId(playlist.tracks[0].id);
+      await loadTrackIntoPlayer(playlist.tracks[0], true);
     }
-    toast.success('Cookie settings saved');
+    toast.success('Loaded mix', { description: playlist.name });
   };
 
-  const handleSignIn = async () => {
-    setAuthBusy(true);
-    try {
-      const signedIn = await signInWithGoogle();
-      toast.success('Signed in to Firebase', {
-        description: signedIn.email || signedIn.displayName || 'Cloud sync enabled',
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      toast.error('Sign-in canceled or failed', { description: msg });
-    } finally {
-      setAuthBusy(false);
-    }
+  const handleDeletePlaylist = async (playlistId: string) => {
+    const activeIds = new Set(tracks.map((t) => t.id));
+    await deleteOfflinePlaylist(playlistId, activeIds);
+    await refreshLibraryMetrics();
+    toast('Saved mix deleted');
   };
 
-  const handleSignOut = async () => {
-    setAuthBusy(true);
-    try {
-      await signOutAccount();
-      toast('Signed out');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const sidebarItems: {
-    id: Exclude<AppView, 'welcome' | 'privacy'>;
-    label: string;
-    mobileLabel: string;
-    icon: typeof Mic;
-  }[] = [
-    { id: 'home', label: 'Home', mobileLabel: 'Home', icon: Home },
-    { id: 'studio', label: 'Create', mobileLabel: 'Create', icon: Mic },
-    { id: 'playlist', label: `Playlist (${queue.length})`, mobileLabel: 'Playlist', icon: ListMusic },
-    {
-      id: 'offline',
-      label: `Offline (${savedPlaylists.length})`,
-      mobileLabel: 'Offline',
-      icon: HardDriveDownload,
-    },
-    { id: 'export', label: 'Export', mobileLabel: 'Export', icon: Download },
-  ];
-
-  const showWorkspace =
-    activeView === 'studio' || activeView === 'playlist' || activeView === 'offline';
   const isHome3D = activeView === 'home';
 
   return (
-    <div className="relative min-h-dvh flex flex-col bg-black text-zinc-100">
-      {/* WhatsApp-style monochrome acoustic icon wallpaper (hidden when 3D WebGL scene is active) */}
-      {!isHome3D && (
-        <div
-          aria-hidden="true"
-          className="fixed inset-0 -z-10 pointer-events-none cadence-wallpaper"
+    <div className="relative h-dvh w-full overflow-hidden flex items-stretch bg-[#070709] text-white">
+      <GlassStyles />
+      <GlassToaster />
+
+      {!onboarding.completed && (
+        <WelcomeOnboarding
+          initialState={onboarding}
+          onComplete={(next) => {
+            setOnboarding(next);
+            persistOnboarding(next);
+          }}
         />
       )}
 
-      {/* Persistent Hidden HTML5 Audio Element */}
+      {!isHome3D && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 -z-10 pointer-events-none overflow-hidden"
+        >
+          <div className="absolute -top-40 left-1/4 h-[34rem] w-[34rem] rounded-full bg-white/[0.045] blur-[120px]" />
+          <div className="absolute top-1/3 -right-28 h-[28rem] w-[28rem] rounded-full bg-zinc-400/[0.04] blur-[110px]" />
+          <div className="absolute -bottom-32 left-1/3 h-[30rem] w-[30rem] rounded-full bg-white/[0.035] blur-[120px]" />
+        </div>
+      )}
+
+      {/* Left Main Website Workspace (Locked 100dvh flex shell; auto-reflows beside Chrome-style Side Panel) */}
+      <div className="relative flex-1 min-w-0 h-dvh overflow-hidden flex flex-col @container">
+
+      {/* Main Audio Engine Element (Controlled by FloatingPlayer) */}
       <audio
         ref={audioRef}
         preload="auto"
@@ -1063,515 +737,446 @@ export default function App() {
         onLoadedMetadata={() =>
           setDuration(audioRef.current?.duration || currentTrack?.durationSec || 0)
         }
-        onEnded={handleAudioEnded}
+        onEnded={() => setIsPlaying(false)}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onError={() => {
           setIsPlaying(false);
-          toast.error('Audio decoder error', {
-            description: 'Could not play this WAV file. Try creating it again.',
-          });
+          toast.error('Audio playback error');
         }}
       />
 
-      {/* Top Navigation Bar (56px, 3-zone contract; NO backdrop-blur when over WebGL canvas) */}
+      {/* Instant Pre-Cached Voice Demo Element */}
+      <audio
+        ref={demoAudioRef}
+        preload="none"
+        onEnded={() => setPlayingDemoVoiceId(null)}
+        onPause={() => {
+          if (demoAudioRef.current?.ended || demoAudioRef.current?.paused) {
+            setPlayingDemoVoiceId(null);
+          }
+        }}
+        onError={() => setPlayingDemoVoiceId(null)}
+      />
+
+      {/* Global Top Navigation Bar (Constantly Locked at Top of Workspace) */}
       <header
-        className={`sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 sm:gap-8 border-b border-white/10 px-4 sm:px-6 ${
-          isHome3D ? 'bg-black/95' : 'bg-black/90 backdrop-blur-md'
+        className={`relative shrink-0 z-30 h-14 border-b border-white/12 ${
+          isHome3D ? 'bg-[#070709]/92' : 'vw-glass-subtle'
         }`}
       >
-        <a
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            if (activeView !== 'welcome') handleNavigate('home');
-          }}
-          className="flex items-center gap-2.5 font-display text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0"
-        >
-          <img
-            src="/vocalwave-logo.png"
-            alt="VocalWave logo"
-            className="size-7 object-contain shrink-0"
-          />
-          <span>VocalWave</span>
-        </a>
+        <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          {/* Left: Animated Brand Logo */}
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNavigate('home');
+            }}
+            className="vw-wave-btn flex items-center gap-2.5 rounded-lg px-2 py-1 font-display text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0"
+          >
+            <VocalWaveLogo active={isGenerating || isPlaying || Boolean(playingDemoVoiceId)} size="sm" />
+            <span>VocalWave</span>
+          </a>
 
-        {activeView !== 'welcome' && (
+          {/* Center: Primary Studio Tabs (Container-query responsive so wide sidepanel never clips nav) */}
           <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400"
+            aria-label="Primary studio navigation"
+            className="hidden @[820px]:flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] p-1"
           >
-            <a
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                handleNavigate('home');
-              }}
-              className={`transition-colors whitespace-nowrap shrink-0 ${
-                activeView === 'home' ? 'text-white' : 'hover:text-white'
-              }`}
-            >
-              Home
-            </a>
-            <a
-              href="/create"
-              onClick={(e) => {
-                e.preventDefault();
-                handleNavigate('studio');
-              }}
-              className={`transition-colors whitespace-nowrap shrink-0 ${
-                activeView === 'studio' ? 'text-white' : 'hover:text-white'
-              }`}
-            >
-              Create
-            </a>
-            <a
-              href="/playlist"
-              onClick={(e) => {
-                e.preventDefault();
-                handleNavigate('playlist');
-              }}
-              className={`transition-colors whitespace-nowrap shrink-0 ${
-                activeView === 'playlist' || activeView === 'offline'
-                  ? 'text-white'
-                  : 'hover:text-white'
-              }`}
-            >
-              Playlist
-            </a>
-            <a
-              href="/export"
-              onClick={(e) => {
-                e.preventDefault();
-                handleNavigate('export');
-              }}
-              className={`transition-colors whitespace-nowrap shrink-0 ${
-                activeView === 'export' ? 'text-white' : 'hover:text-white'
-              }`}
-            >
-              Export
-            </a>
-          </nav>
-        )}
-
-        <div className="flex items-center gap-3 shrink-0">
-          {activeView === 'welcome' ? (
-            <span className="font-mono text-xs text-zinc-500 whitespace-nowrap">
-              First-Time Setup
-            </span>
-          ) : isHome3D ? (
-            <GlassButton
-              size="md"
-              material="tinted"
-              className="bg-white text-black whitespace-nowrap shrink-0"
-              onClick={() => handleNavigate('studio')}
-            >
-              Open Studio
-            </GlassButton>
-          ) : (
-            <GlassButton
-              size="md"
-              material="tinted"
-              className="bg-white text-black whitespace-nowrap shrink-0"
-              disabled={queue.length === 0}
-              onClick={() => {
-                setPlaylistName(`Commute Mix · ${new Date().toLocaleDateString()}`);
-                setSaveDialogOpen(true);
-              }}
-            >
-              Save Offline
-            </GlassButton>
-          )}
-        </div>
-      </header>
-
-      {/* First-Time Only Welcome & Cookies Flow */}
-      {activeView === 'welcome' && (
-        <main className="mx-auto flex w-full max-w-4xl flex-1 px-4 py-6">
-          <WelcomeView
-            initialState={onboarding}
-            initialCookies={cookies}
-            onComplete={handleCompleteOnboarding}
-            onSkip={handleSkipOnboarding}
-          />
-        </main>
-      )}
-
-      {/* 3D Interactive Scroll-Based Marketing Home Page (/) */}
-      {isHome3D && (
-        <main className="flex-1 pb-20 lg:pb-0">
-          <Home3DLanding
-            trackCount={queue.length}
-            offlineCount={savedPlaylists.length}
-            onEnterStudio={() => handleNavigate('studio')}
-            onOpenPlaylist={() => handleNavigate('playlist')}
-            onOpenPrivacy={() => handleNavigate('privacy')}
-          />
-        </main>
-      )}
-
-      {/* Studio / Playlist / Offline / Export / Privacy Workspace with Floating Sidebar */}
-      {activeView !== 'welcome' && !isHome3D && (
-        <div className="mx-auto flex w-full max-w-[1540px] flex-1 gap-4 lg:gap-5 px-3 sm:px-4 lg:px-5 pt-4 pb-24 lg:pb-6">
-          {/* Desktop Floating Sidebar */}
-          <aside
-            aria-label="Floating workspace sidebar"
-            className="hidden lg:flex sticky top-20 self-start w-52 shrink-0 flex-col gap-2 rounded-2xl border border-white/14 cadence-card p-3"
-          >
-            <span className="px-2 pb-1 font-mono text-[11px] uppercase tracking-wider text-zinc-500">
-              Navigation
-            </span>
-
-            {sidebarItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeView === item.id;
+            {PRIMARY_TABS.map((tab) => {
+              const isActive = activeView === tab.id;
               return (
-                <GlassButton
-                  key={item.id}
-                  size="md"
-                  material="tinted"
-                  pull={false}
-                  icon={<Icon />}
-                  iconPosition="start"
-                  className={`w-full justify-start rounded-xl ${
-                    isActive
-                      ? 'bg-white text-black'
-                      : 'bg-zinc-900/90 text-zinc-200 border border-white/12'
+                <a
+                  key={tab.id}
+                  href={tab.path}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNavigate(tab.id);
+                  }}
+                  className={`vw-btn-sheen rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isActive ? 'bg-white text-black' : 'text-[#a1a1aa] hover:text-white'
                   }`}
-                  onClick={() => handleNavigate(item.id)}
                 >
-                  {item.label}
-                </GlassButton>
+                  {tab.label}
+                </a>
               );
             })}
+          </nav>
 
-            <div className="my-1 border-t border-white/10" />
+          {/* Right: SidePanel Toggle + Documentation Link + Settings + Menu */}
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/documentation"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('documentation');
+              }}
+              className={`vw-btn-sheen hidden @[520px]:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                activeView === 'documentation'
+                  ? 'border-white bg-white text-black'
+                  : 'border-white/15 bg-white/[0.05] text-[#a1a1aa] hover:text-white'
+              }`}
+            >
+              <BookOpen className="size-3.5" />
+              Docs
+            </a>
 
-            <span className="px-2 pb-1 font-mono text-[11px] uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-              <Cloud className="size-3" />
-              <span>Firebase Sync</span>
-            </span>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label={sidebarOpen ? 'Close Studio Output side panel' : 'Open Studio Output side panel'}
+              title={sidebarOpen ? 'Close Studio Output panel' : 'Open Studio Output panel'}
+              className={`flex size-8 items-center justify-center rounded-lg border transition-colors ${
+                sidebarOpen
+                  ? 'border-white bg-white text-black'
+                  : 'border-white/15 bg-white/[0.05] text-[#a1a1aa] hover:text-white'
+              }`}
+            >
+              {sidebarOpen ? (
+                <PanelRightClose className="size-4" />
+              ) : (
+                <PanelRightOpen className="size-4" />
+              )}
+            </button>
 
-            {user ? (
-              <div className="flex flex-col gap-2 px-1">
-                <div className="rounded-xl border border-white/10 bg-black/60 px-2.5 py-2">
-                  <p className="truncate text-xs font-medium text-white">
-                    {user.displayName || 'Signed-in listener'}
-                  </p>
-                  <p className="truncate text-[11px] text-zinc-400">{user.email}</p>
-                </div>
-                <GlassButton
-                  size="sm"
-                  material="tinted"
-                  pull={false}
-                  icon={<LogOut />}
-                  iconPosition="start"
-                  disabled={authBusy}
-                  className="w-full justify-start rounded-xl bg-zinc-900 text-zinc-300 border border-white/12"
-                  onClick={handleSignOut}
-                >
-                  Sign Out
-                </GlassButton>
-              </div>
-            ) : (
-              <GlassButton
-                size="md"
-                material="tinted"
-                pull={false}
-                icon={<LogIn />}
-                iconPosition="start"
-                disabled={authBusy || !authReady}
-                className="w-full justify-start rounded-xl bg-zinc-900 text-zinc-100 border border-white/15"
-                onClick={handleSignIn}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((prev) => !prev)}
+              aria-label="Studio settings"
+              aria-expanded={settingsOpen}
+              className={`flex size-8 items-center justify-center rounded-lg border transition-colors ${
+                settingsOpen
+                  ? 'border-white bg-white text-black'
+                  : 'border-[#27272a] bg-[#121215] text-[#a1a1aa] hover:text-white'
+              }`}
+            >
+              <Settings className="size-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label="Toggle navigation menu"
+              className="flex @[820px]:hidden size-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#121215] text-[#a1a1aa] hover:text-white"
+            >
+              {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Drawer Navigation when workspace pane < 820px */}
+        {mobileMenuOpen && (
+          <div className="@[820px]:hidden border-b border-white/12 bg-[#0d0d11]/95 px-4 py-3 flex flex-col gap-1">
+            {PRIMARY_TABS.map((tab) => (
+              <a
+                key={tab.id}
+                href={tab.path}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleNavigate(tab.id);
+                }}
+                className={`vw-wave-btn rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  activeView === tab.id
+                    ? 'bg-white text-black'
+                    : 'text-[#a1a1aa] hover:text-white'
+                }`}
               >
-                {authBusy ? 'Signing in...' : 'Google Sync'}
-              </GlassButton>
-            )}
-          </aside>
+                {tab.label}
+              </a>
+            ))}
+            <a
+              href="/documentation"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('documentation');
+              }}
+              className={`vw-wave-btn rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                activeView === 'documentation'
+                  ? 'bg-white text-black'
+                  : 'text-[#a1a1aa] hover:text-white'
+              }`}
+            >
+              Documentation
+            </a>
+          </div>
+        )}
+      </header>
 
-          {/* Active Page View */}
-          <main className="flex min-w-0 flex-1 flex-col gap-4">
-            {activeView === 'privacy' && (
-              <CookiesPage
-                cookies={cookies}
-                onSaveCookies={handleSaveCookies}
-                onDone={() => handleNavigate('studio')}
-              />
-            )}
+      {/* Lightweight Studio Settings Popover (aligned cleanly inside locked workspace) */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-label="Studio settings"
+          className={`${isHome3D ? 'vw-glass-stage' : 'vw-glass'} absolute top-16 right-4 z-40 w-72 rounded-2xl p-4 shadow-2xl space-y-4`}
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-mono uppercase tracking-wider text-white">
+              Studio Settings
+            </h2>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              aria-label="Close settings"
+              className="text-[#a1a1aa] hover:text-white"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
 
-            {activeView === 'export' && (
-              <div className="flex flex-col gap-4">
-                {currentTrack && (
-                  <NowPlayingDeck
-                    track={currentTrack}
-                    isPlaying={isPlaying}
-                    currentTime={currentTime}
-                    duration={duration}
-                    speed={speed}
-                    volume={volume}
-                    autoAdvance={autoAdvance}
-                    hasPrevious={currentTrackIndex > 0 || currentTime > 4}
-                    hasNext={currentTrackIndex >= 0 && currentTrackIndex < queue.length - 1}
-                    onTogglePlay={handleTogglePlay}
-                    onSeek={handleSeek}
-                    onSkipBy={handleSkipBy}
-                    onPrevious={handlePreviousTrack}
-                    onNext={handleNextTrack}
-                    onSpeedChange={setSpeed}
-                    onVolumeChange={setVolume}
-                    onAutoAdvanceChange={setAutoAdvance}
-                    onOpenTranscript={() => {
-                      if (currentTrack) setTranscriptTrack(currentTrack);
-                    }}
-                  />
-                )}
-                <ExportCenter queue={queue} />
-              </div>
-            )}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#a1a1aa]">Default Playback Speed</span>
+              <span className="font-mono text-white">{speed.toFixed(2)}x</span>
+            </div>
+            <input
+              type="range"
+              min={0.75}
+              max={2}
+              step={0.25}
+              value={speed}
+              onChange={(e) => setSpeed(Number(e.target.value))}
+              aria-label="Default playback speed"
+              className="w-full accent-white"
+            />
+          </div>
 
-            {showWorkspace && (
-              <div className="grid flex-1 grid-cols-1 xl:grid-cols-[minmax(0,1.08fr)_minmax(400px,0.92fr)] gap-4 items-start">
-                {/* Left Column: Audio Player + Step-by-Step Composer */}
-                <div id="now-playing" className="flex flex-col gap-4 min-w-0">
-                  <NowPlayingDeck
-                    track={currentTrack}
-                    isPlaying={isPlaying}
-                    currentTime={currentTime}
-                    duration={duration}
-                    speed={speed}
-                    volume={volume}
-                    autoAdvance={autoAdvance}
-                    hasPrevious={currentTrackIndex > 0 || currentTime > 4}
-                    hasNext={currentTrackIndex >= 0 && currentTrackIndex < queue.length - 1}
-                    onTogglePlay={handleTogglePlay}
-                    onSeek={handleSeek}
-                    onSkipBy={handleSkipBy}
-                    onPrevious={handlePreviousTrack}
-                    onNext={handleNextTrack}
-                    onSpeedChange={setSpeed}
-                    onVolumeChange={setVolume}
-                    onAutoAdvanceChange={setAutoAdvance}
-                    onOpenTranscript={() => {
-                      if (currentTrack) setTranscriptTrack(currentTrack);
-                    }}
-                  />
+          <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[#a1a1aa]">Local IndexedDB Cache</span>
+              <span className="font-mono text-white">{formatBytes(totalOfflineBytes)}</span>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              {tracks.length} clip{tracks.length === 1 ? '' : 's'} stored locally. Zero cloud sync
+              required.
+            </p>
+          </div>
 
-                  <div className={activeView === 'studio' ? 'block' : 'hidden xl:block'}>
-                    <BriefingComposer
-                      mode={mode}
-                      voice={voice}
-                      secondaryVoice={secondaryVoice}
-                      language={language}
-                      category={category}
-                      targetMinutes={targetMinutes}
-                      generationState={generationState}
-                      onModeChange={setMode}
-                      onVoiceChange={setVoice}
-                      onSecondaryVoiceChange={setSecondaryVoice}
-                      onLanguageChange={setLanguage}
-                      onCategoryChange={setCategory}
-                      onTargetMinutesChange={setTargetMinutes}
-                      onGenerate={handleGenerateBriefing}
-                      onCancelGeneration={handleCancelGeneration}
-                      onDismissProgress={handleDismissProgress}
-                    />
-                  </div>
-                </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsOpen(false);
+              setOnboarding((prev) => ({ ...prev, completed: false }));
+            }}
+            className="vw-btn-sheen w-full rounded-lg border border-white/15 bg-white/[0.05] py-2 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
+          >
+            Replay Welcome Setup
+          </button>
 
-                {/* Right Column: Categorized Playlist & Saved Offline Mixes */}
-                <div
-                  className={`min-w-0 xl:h-full ${
-                    activeView === 'playlist' || activeView === 'offline'
-                      ? 'block'
-                      : 'hidden xl:block'
-                  }`}
-                >
-                  <QueuePanel
-                    activeTab={libraryTab}
-                    onTabChange={(tab) => {
-                      setLibraryTab(tab);
-                      if (activeView === 'playlist' || activeView === 'offline') {
-                        handleNavigate(tab === 'queue' ? 'playlist' : 'offline');
-                      }
-                    }}
-                    queue={queue}
-                    currentTrackId={currentTrackId}
-                    isPlaying={isPlaying}
-                    speed={speed}
-                    savedPlaylists={savedPlaylists}
-                    totalOfflineBytes={totalOfflineBytes}
-                    onSelectTrack={(id) => handleSelectTrack(id, true)}
-                    onTogglePlay={handleTogglePlay}
-                    onReorderQueue={handleReorderQueue}
-                    onDeleteTrack={handleDeleteTrack}
-                    onDownloadTrack={handleDownloadTrack}
-                    onOpenTranscript={(track) => setTranscriptTrack(track)}
-                    onOpenSaveOfflineDialog={() => {
-                      setPlaylistName(`Commute Mix · ${new Date().toLocaleDateString()}`);
-                      setSaveDialogOpen(true);
-                    }}
-                    onOpenClearQueueDialog={() => setClearDialogOpen(true)}
-                    onLoadOfflinePlaylist={handleLoadOfflinePlaylist}
-                    onDeleteOfflinePlaylist={handleDeleteOfflinePlaylist}
-                  />
-                </div>
-              </div>
-            )}
-          </main>
+          {tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                handleClearAllTracks();
+                setSettingsOpen(false);
+              }}
+              className="w-full rounded-lg border border-[#27272a] py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300 transition-colors"
+            >
+              Clear Local Audio Cache
+            </button>
+          )}
         </div>
       )}
 
-      {/* Mobile / Tablet Floating Bottom Dock (< lg; NO backdrop-blur on 3D Home) */}
-      {activeView !== 'welcome' && (
-        <nav
-          aria-label="Floating mobile navigation"
-          className={`fixed bottom-3 inset-x-3 z-40 lg:hidden flex items-center gap-2 overflow-x-auto rounded-2xl border border-white/15 p-2 shadow-[0_14px_40px_rgba(0,0,0,0.9)] ${
-            isHome3D ? 'bg-[#09090b]/95' : 'bg-[#09090b]/95 backdrop-blur-xl'
-          }`}
-        >
-          {sidebarItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
-            return (
-              <GlassButton
-                key={item.id}
-                size="sm"
-                material="tinted"
-                pull={false}
-                icon={<Icon />}
-                iconPosition="start"
-                className={`shrink-0 ${
-                  isActive
-                    ? 'bg-white text-black'
-                    : 'bg-zinc-900 text-zinc-200 border border-white/12'
-                }`}
-                onClick={() => handleNavigate(item.id)}
-              >
-                {item.mobileLabel}
-              </GlassButton>
-            );
-          })}
-        </nav>
-      )}
-
-      {/* Mobile / Tablet Floating Bottom Dock (< lg; NO backdrop-blur on 3D Home) */}
-
-      {/* Save Playlist Offline Dialog */}
-      <GlassDialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
-        <GlassDialogContent>
-          <GlassDialogTitle>Save Mix for Offline Listening</GlassDialogTitle>
-          <GlassDialogDescription>
-            Save all {queue.length} audio tracks in your browser
-            {user ? ' and sync playlist metadata to Firebase.' : ' so you can listen without internet.'}
-          </GlassDialogDescription>
-          <GlassInput
-            size="md"
-            className="w-full"
-            value={playlistName}
-            onValueChange={setPlaylistName}
-            placeholder="Morning Commute Mix"
-            clearLabel="Clear mix name"
-          />
-          <GlassDialogFooter>
-            <GlassDialogClose>Cancel</GlassDialogClose>
-            <GlassDialogClose variant="solid" onClick={handleConfirmSaveOffline}>
-              Save Offline
-            </GlassDialogClose>
-          </GlassDialogFooter>
-        </GlassDialogContent>
-      </GlassDialog>
-
-      {/* Clear Queue Alert Dialog with Slide-to-Confirm */}
-      <GlassDialog alert open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
-        <GlassDialogContent>
-          <GlassDialogTitle>Clear Current Playlist?</GlassDialogTitle>
-          <GlassDialogDescription>
-            Removes {queue.length} tracks from your current playlist. Saved offline mixes will not be deleted.
-          </GlassDialogDescription>
-          <div className="pt-1">
-            <GlassSlideToConfirm
-              size="sm"
-              fillClassName="bg-white text-black"
-              pendingLabel="Clearing"
-              successLabel="Cleared"
-              resetAfter={600}
-              onConfirm={handleConfirmClearQueue}
-            >
-              Slide to clear playlist
-            </GlassSlideToConfirm>
-          </div>
-          <GlassDialogFooter>
-            <GlassDialogClose>Cancel</GlassDialogClose>
-          </GlassDialogFooter>
-        </GlassDialogContent>
-      </GlassDialog>
-
-      {/* Script & Notes Dialog */}
-      <GlassDialog
-        open={Boolean(transcriptTrack)}
-        onOpenChange={(open) => {
-          if (!open) setTranscriptTrack(null);
-        }}
+      {/* Independently Scrollable Workspace Content Area */}
+      <div
+        ref={workspaceScrollRef}
+        data-vw-scroll-root
+        className="cadence-scroll relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col"
       >
-        <GlassDialogContent className="w-[min(38rem,calc(100%-2rem))]">
-          <GlassDialogTitle>{transcriptTrack?.title || 'Spoken Script'}</GlassDialogTitle>
-          <GlassDialogDescription>
-            {transcriptTrack?.summary || 'Spoken narration script and key takeaways.'}
-          </GlassDialogDescription>
+      <main
+        className={
+          isHome3D
+            ? 'flex-1'
+            : 'flex-1 w-full max-w-6xl mx-auto px-4 @[640px]:px-6 pt-6 @[640px]:pt-8 pb-6'
+        }
+      >
+        {activeView === 'home' && (
+          <Home3DLanding
+            trackCount={tracks.length}
+            offlineCount={tracks.filter((t) => t.hasOfflineAudio).length}
+            dockedRightPx={dockedRightPx}
+            userName={onboarding.userName}
+            playingDemoVoiceId={playingDemoVoiceId}
+            onPlayDemoVoice={handlePlayDemoVoice}
+            onEnterStudio={() => handleNavigate('studio')}
+            onOpenVoiceovers={() => handleNavigate('voiceovers')}
+            onOpenLibrary={() => handleNavigate('library')}
+            onOpenVoices={() => handleNavigate('voices')}
+            onOpenDocs={() => handleNavigate('documentation')}
+          />
+        )}
 
-          {transcriptTrack && (
-            <div className="flex flex-col gap-3 max-h-[52dvh] overflow-y-auto cadence-scroll pr-1 text-sm text-zinc-200">
-              {transcriptTrack.keyTakeaways.length > 0 && (
-                <div className="rounded-2xl border border-white/10 bg-black/60 p-3">
-                  <p className="font-mono text-xs font-medium text-zinc-400 mb-1.5">
-                    Key Takeaways
-                  </p>
-                  <ul className="list-disc pl-4 space-y-1 text-xs leading-relaxed text-zinc-300">
-                    {transcriptTrack.keyTakeaways.map((point, i) => (
-                      <li key={i}>{point}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+        {activeView === 'studio' && (
+          <VoiceStudioView
+            initialVoiceId={selectedVoiceFromCatalog}
+            isGenerating={isGenerating}
+            playingDemoVoiceId={playingDemoVoiceId}
+            onPlayDemoVoice={handlePlayDemoVoice}
+            onGenerate={handleGenerateVoice}
+            onOpenVoiceovers={() => handleNavigate('voiceovers')}
+            onOpenVoicesCatalog={() => handleNavigate('voices')}
+          />
+        )}
 
-              <div className="space-y-2.5 leading-relaxed">
-                {transcriptTrack.turns && transcriptTrack.turns.length > 0 ? (
-                  transcriptTrack.turns.map((turn, idx) => (
-                    <div key={idx} className="text-sm">
-                      <span className="font-mono text-xs font-semibold text-white">
-                        {turn.speaker}:{' '}
-                      </span>
-                      <span className="text-zinc-300">{turn.line}</span>
-                    </div>
-                  ))
-                ) : (
-                  <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-300">
-                    {transcriptTrack.scriptText}
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
+        {activeView === 'voiceovers' && <VideoVoiceoverStudio libraryTracks={tracks} />}
 
-          <GlassDialogFooter>
-            <GlassDialogClose>Close</GlassDialogClose>
-            {transcriptTrack && (
-              <GlassButton
-                size="lg"
-                material="tinted"
-                className="bg-white text-black"
-                icon={<Download />}
-                iconPosition="start"
-                onClick={() => handleDownloadTrack(transcriptTrack)}
-              >
-                Export WAV
-              </GlassButton>
-            )}
-          </GlassDialogFooter>
-        </GlassDialogContent>
-      </GlassDialog>
+        {activeView === 'library' && (
+          <LibraryView
+            tracks={tracks}
+            playlists={playlists}
+            currentTrackId={currentTrackId}
+            isPlaying={isPlaying}
+            totalOfflineBytes={totalOfflineBytes}
+            onSelectTrack={handleSelectTrack}
+            onTogglePlay={handleTogglePlay}
+            onRenameTrack={handleRenameTrack}
+            onDeleteTrack={handleDeleteTrack}
+            onClearAllTracks={handleClearAllTracks}
+            onSaveMix={handleSaveMix}
+            onLoadPlaylist={handleLoadPlaylist}
+            onDeletePlaylist={handleDeletePlaylist}
+            onOpenVoiceovers={() => handleNavigate('voiceovers')}
+            onOpenGenerator={() => handleNavigate('studio')}
+          />
+        )}
 
-      <GlassToaster title="Playlist" side="bottom" align="end" />
+        {activeView === 'voices' && (
+          <VoicesDirectoryView
+            playingDemoVoiceId={playingDemoVoiceId}
+            onPlayDemoVoice={handlePlayDemoVoice}
+            onUseVoiceInStudio={(vId) => {
+              setSelectedVoiceFromCatalog(vId);
+              handleNavigate('studio');
+              toast.success(`Selected ${vId}`, {
+                description: 'Loaded into the Voice Generator.',
+              });
+            }}
+          />
+        )}
+
+        {activeView === 'policy' && <PolicyPage />}
+        {activeView === 'support' && (
+          <SupportPage onOpenDocs={() => handleNavigate('documentation')} />
+        )}
+        {activeView === 'documentation' && <DocumentationPage />}
+        {activeView === 'dev' && <DevCreditsPage />}
+      </main>
+
+      {/* Clean Footer Bar with bottom clearance for FloatingPlayer */}
+      <footer className="relative z-10 mx-auto w-full max-w-6xl px-4 @[640px]:px-6 pt-8 pb-36">
+        <div className="flex flex-col @[640px]:flex-row @[640px]:items-center justify-between gap-4 border-t border-white/12 pt-6 text-xs text-[#a1a1aa]">
+          <p>
+            VocalWave Studio ·{' '}
+            <a
+              href="/dev"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('dev');
+              }}
+              className="vw-wave-btn rounded px-1.5 py-0.5 text-zinc-300 hover:text-white transition-colors"
+            >
+              Developed by Team Terminators in Pakistan
+            </a>
+          </p>
+
+          <nav aria-label="Footer links" className="flex flex-wrap items-center gap-3">
+            <a
+              href="/policy"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('policy');
+              }}
+              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
+                activeView === 'policy' ? 'text-white' : 'hover:text-white'
+              }`}
+            >
+              Policy
+            </a>
+            <a
+              href="/support"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('support');
+              }}
+              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
+                activeView === 'support' ? 'text-white' : 'hover:text-white'
+              }`}
+            >
+              Support
+            </a>
+            <a
+              href="/documentation"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('documentation');
+              }}
+              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
+                activeView === 'documentation' ? 'text-white' : 'hover:text-white'
+              }`}
+            >
+              Documentation
+            </a>
+            <a
+              href="/dev"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('dev');
+              }}
+              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
+                activeView === 'dev' ? 'text-white' : 'hover:text-white'
+              }`}
+            >
+              Developers
+            </a>
+          </nav>
+        </div>
+      </footer>
+      </div>
+
+      {/* Persistent Spotify-Inspired Bottom Floating Player */}
+      <FloatingPlayer
+        track={currentTrack}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        speed={speed}
+        volume={volume}
+        overWebGL={isHome3D}
+        dockedRightPx={dockedRightPx}
+        onTogglePlay={handleTogglePlay}
+        onSeek={handleSeek}
+        onSkipBy={handleSkipBy}
+        onSpeedChange={setSpeed}
+        onVolumeChange={setVolume}
+      />
+      </div>
+
+      {/* Right Chrome-Style Docked & Border-Draggable Studio Output Side Panel */}
+      <GenerationSidebar
+        open={sidebarOpen}
+        isGenerating={isGenerating}
+        steps={generationSteps}
+        resultTrack={resultTrack}
+        isPlayingCurrent={Boolean(resultTrack && currentTrackId === resultTrack.id && isPlaying)}
+        savedToLibrary={resultSavedToLibrary}
+        width={clampedSidebarWidth}
+        minWidth={280}
+        maxWidth={maxSidebarWidth}
+        defaultWidth={380}
+        onWidthChange={handleSidebarWidthChange}
+        onClose={() => setSidebarOpen(false)}
+        onTogglePlayResult={() => {
+          if (!resultTrack) return;
+          if (currentTrackId === resultTrack.id) {
+            handleTogglePlay();
+          } else {
+            handleSelectTrack(resultTrack.id, true);
+          }
+        }}
+        onRenameResult={handleRenameTrack}
+        onSaveToLibrary={handleSaveResultToLibrary}
+      />
     </div>
   );
 }

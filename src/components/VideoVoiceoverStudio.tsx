@@ -1,0 +1,974 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  Captions,
+  Download,
+  Film,
+  GripVertical,
+  Mic,
+  Pause,
+  Play,
+  Scissors,
+  Sliders,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { CAPTION_STYLE_OPTIONS, VOICE_CATALOG } from '../data/presets';
+import {
+  buildCaptionBlocksFromText,
+  exportCaptionsSrt,
+  exportCaptionsVtt,
+  triggerBlobDownload,
+} from '../lib/exportUtils';
+import { formatDuration, getTrackAudioBlob } from '../lib/offlineDb';
+import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
+import type {
+  BriefingTrack,
+  CaptionBlock,
+  CaptionStylePreset,
+  GeminiVoice,
+} from '../types/briefing';
+import { toast } from './liquid-glass/glass-toast';
+
+interface VideoVoiceoverStudioProps {
+  libraryTracks: BriefingTrack[];
+}
+
+type ActiveTool = 'none' | 'trim' | 'mix' | 'voice' | 'captions';
+
+const ACCEPTED_VIDEO_EXT = /\.(mp4|mov|webm)$/i;
+
+export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProps) {
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoDuration, setVideoDuration] = useState<number>(0);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Timeline editing state
+  const [activeTool, setActiveTool] = useState<ActiveTool>('voice');
+  const [trimStart, setTrimStart] = useState<number>(0);
+  const [trimEnd, setTrimEnd] = useState<number>(0);
+  const [splitMarkers, setSplitMarkers] = useState<number[]>([]);
+
+  // Audio mix state
+  const [muteOriginalAudio, setMuteOriginalAudio] = useState(false);
+  const [videoVolume, setVideoVolume] = useState(0.5);
+  const [voiceoverVolume, setVoiceoverVolume] = useState(1.0);
+
+  // Synced AI Voiceover state
+  const [voScript, setVoScript] = useState(
+    'Here is how the timeline workflow brings crisp studio narration directly onto your video clip in real time.'
+  );
+  const [voVoice, setVoVoice] = useState<GeminiVoice>('Kore');
+  const [voAudioUrl, setVoAudioUrl] = useState<string | null>(null);
+  const [voLabel, setVoLabel] = useState<string>('');
+  const [voGenerating, setVoGenerating] = useState(false);
+  const [voStatus, setVoStatus] = useState<string>('');
+
+  // Captions state
+  const [captions, setCaptions] = useState<CaptionBlock[]>([]);
+  const [captionStyle, setCaptionStyle] = useState<CaptionStylePreset>('clean');
+  const [exportingWebm, setExportingWebm] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const voAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Resizable two-column split ratio on desktop (@[860px])
+  const [splitLeftPct, setSplitLeftPct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('vw_video_split_pct'));
+      if (Number.isFinite(saved) && saved >= 42 && saved <= 72) return saved;
+    } catch {
+      // ignore
+    }
+    return 60;
+  });
+  const [isSplitDragging, setIsSplitDragging] = useState(false);
+
+  useEffect(() => {
+    if (!isSplitDragging) return;
+    const prevSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const onPointerMove = (e: PointerEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = Math.round(Math.min(72, Math.max(42, ((e.clientX - rect.left) / rect.width) * 100)));
+      setSplitLeftPct(pct);
+      try {
+        localStorage.setItem('vw_video_split_pct', String(pct));
+      } catch {
+        // ignore
+      }
+    };
+
+    const onPointerUp = () => setIsSplitDragging(false);
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      document.body.style.userSelect = prevSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [isSplitDragging]);
+
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+      if (voAudioUrl) revokeManagedAudioUrl(voAudioUrl);
+    };
+  }, [videoUrl, voAudioUrl]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.muted = muteOriginalAudio;
+      videoRef.current.volume = muteOriginalAudio ? 0 : videoVolume;
+    }
+  }, [muteOriginalAudio, videoVolume]);
+
+  useEffect(() => {
+    if (voAudioRef.current) {
+      voAudioRef.current.volume = voiceoverVolume;
+    }
+  }, [voiceoverVolume]);
+
+  const activeCaption = useMemo(() => {
+    return captions.find((c) => currentTime >= c.startSec && currentTime <= c.endSec) || null;
+  }, [captions, currentTime]);
+
+  const activeCaptionStyleDef =
+    CAPTION_STYLE_OPTIONS.find((c) => c.value === captionStyle) || CAPTION_STYLE_OPTIONS[0];
+
+  const loadSelectedVideo = (file: File) => {
+    const validMime =
+      file.type.startsWith('video/mp4') ||
+      file.type.startsWith('video/quicktime') ||
+      file.type.startsWith('video/webm');
+    if (!validMime && !ACCEPTED_VIDEO_EXT.test(file.name)) {
+      toast.error('Unsupported video format', {
+        description: 'Attach a local .mp4, .mov, or .webm file.',
+      });
+      return;
+    }
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    const nextUrl = URL.createObjectURL(file);
+    setVideoFile(file);
+    setVideoUrl(nextUrl);
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setTrimStart(0);
+    setTrimEnd(0);
+    setSplitMarkers([]);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) loadSelectedVideo(file);
+  };
+
+  const togglePlayBoth = async () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const vo = voAudioRef.current;
+
+    if (vid.paused) {
+      if (vid.currentTime < trimStart || (trimEnd > 0 && vid.currentTime >= trimEnd)) {
+        vid.currentTime = trimStart;
+      }
+      await vid.play().catch(() => {});
+      if (vo && voAudioUrl) {
+        vo.currentTime = Math.max(0, vid.currentTime - trimStart);
+        await vo.play().catch(() => {});
+      }
+      setIsPlaying(true);
+    } else {
+      vid.pause();
+      vo?.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const handleSeek = (nextTime: number) => {
+    const vid = videoRef.current;
+    const vo = voAudioRef.current;
+    if (vid) vid.currentTime = nextTime;
+    if (vo && voAudioUrl) {
+      vo.currentTime = Math.max(0, nextTime - trimStart);
+    }
+    setCurrentTime(nextTime);
+  };
+
+  const handleSplitAtPlayhead = () => {
+    if (!videoDuration) return;
+    const stamp = Math.round(currentTime * 10) / 10;
+    if (stamp <= trimStart || (trimEnd > 0 && stamp >= trimEnd)) {
+      toast('Move playhead inside the trimmed region to split');
+      return;
+    }
+    setSplitMarkers((prev) =>
+      prev.includes(stamp) ? prev : [...prev, stamp].sort((a, b) => a - b)
+    );
+    toast.success(`Added split marker at ${formatDuration(stamp)}`);
+  };
+
+  const handleGenerateVoiceover = async () => {
+    if (voScript.trim().length < 2) {
+      toast.error('Enter voiceover text first');
+      return;
+    }
+    setVoGenerating(true);
+    setVoStatus('Starting failover voice router...');
+
+    try {
+      const result = await generateSpeechWithRouter({
+        text: voScript.trim(),
+        voiceId: voVoice,
+        onStatusUpdate: (msg) => setVoStatus(msg),
+      });
+
+      if (result.usedBrowserFallback || !result.audioUrl) {
+        toast('Played via Browser Fallback', {
+          description: 'Remote voice engines busy — live timeline sync requires downloadable audio.',
+        });
+        setVoStatus('Browser speech previewed');
+        return;
+      }
+
+      if (voAudioUrl) revokeManagedAudioUrl(voAudioUrl);
+      setVoAudioUrl(result.audioUrl);
+      setVoLabel(`${voVoice} · ${result.providerUsed}`);
+      setCaptions(buildCaptionBlocksFromText(voScript, result.durationSec || videoDuration || 10));
+      toast.success('Voiceover synced to timeline');
+    } catch {
+      toast.error('Could not synthesize voiceover');
+    } finally {
+      setVoGenerating(false);
+    }
+  };
+
+  const handleAttachLibraryTrack = async (trackId: string) => {
+    const track = libraryTracks.find((t) => t.id === trackId);
+    if (!track) return;
+    const blob = await getTrackAudioBlob(track.id);
+    if (!blob) {
+      toast.error('Audio blob missing from local cache');
+      return;
+    }
+    if (voAudioUrl) revokeManagedAudioUrl(voAudioUrl);
+    const url = URL.createObjectURL(blob);
+    setVoAudioUrl(url);
+    setVoLabel(track.title);
+    setVoScript(track.scriptText);
+    setCaptions(buildCaptionBlocksFromText(track.scriptText, track.durationSec || videoDuration || 10));
+    toast.success(`Attached "${track.title}"`);
+  };
+
+  const handleAutoGenerateCaptions = () => {
+    const dur = Math.max(2, (trimEnd > 0 ? trimEnd - trimStart : videoDuration) || 12);
+    const blocks = buildCaptionBlocksFromText(voScript, dur);
+    setCaptions(
+      blocks.map((b) => ({
+        ...b,
+        startSec: Math.round((b.startSec + trimStart) * 10) / 10,
+        endSec: Math.round((b.endSec + trimStart) * 10) / 10,
+      }))
+    );
+    setActiveTool('captions');
+    toast.success(`Generated ${blocks.length} caption blocks`);
+  };
+
+  const handleExportRenderedWebM = async () => {
+    const vid = videoRef.current;
+    if (!vid || !videoUrl) return;
+    if (typeof MediaRecorder === 'undefined') {
+      toast.error('WebM capture unsupported in this browser');
+      return;
+    }
+
+    setExportingWebm(true);
+    toast('Recording timeline preview with burned-in captions...');
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = vid.videoWidth || 1280;
+      canvas.height = vid.videoHeight || 720;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+
+      const stream = canvas.captureStream(30);
+
+      // Try attaching audio from video and/or voiceover via AudioContext
+      try {
+        const audioCtx = new AudioContext();
+        const dest = audioCtx.createMediaStreamDestination();
+        if (!muteOriginalAudio) {
+          const vidSrc = audioCtx.createMediaElementSource(vid);
+          const vidGain = audioCtx.createGain();
+          vidGain.gain.value = videoVolume;
+          vidSrc.connect(vidGain).connect(dest);
+          vidGain.connect(audioCtx.destination);
+        }
+        const vo = voAudioRef.current;
+        if (vo && voAudioUrl) {
+          const voSrc = audioCtx.createMediaElementSource(vo);
+          const voGain = audioCtx.createGain();
+          voGain.gain.value = voiceoverVolume;
+          voSrc.connect(voGain).connect(dest);
+          voGain.connect(audioCtx.destination);
+        }
+        dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+      } catch {
+        // Fallback to video-only stream if MediaElementSource already attached
+      }
+
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const renderDone = new Promise<void>((resolve) => {
+        recorder.onstop = () => resolve();
+      });
+
+      vid.pause();
+      vid.currentTime = trimStart;
+      if (voAudioRef.current && voAudioUrl) {
+        voAudioRef.current.currentTime = 0;
+      }
+
+      recorder.start(250);
+      await vid.play();
+      if (voAudioRef.current && voAudioUrl) {
+        await voAudioRef.current.play().catch(() => {});
+      }
+
+      const stopBound = trimEnd > 0 ? trimEnd : videoDuration;
+      let rafId = 0;
+      const drawFrame = () => {
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        const cap = captions.find(
+          (c) => vid.currentTime >= c.startSec && vid.currentTime <= c.endSec
+        );
+        if (cap) {
+          ctx.font = `600 ${Math.round(canvas.height * 0.04)}px sans-serif`;
+          ctx.textAlign = 'center';
+          const pad = 16;
+          const textW = ctx.measureText(cap.text).width;
+          const boxW = Math.min(canvas.width - 40, textW + pad * 2);
+          const boxH = Math.round(canvas.height * 0.075);
+          const bx = (canvas.width - boxW) / 2;
+          const by = canvas.height - boxH - 28;
+          ctx.fillStyle = captionStyle === 'karaoke' ? '#ffffff' : 'rgba(9,9,11,0.82)';
+          ctx.fillRect(bx, by, boxW, boxH);
+          ctx.fillStyle = captionStyle === 'karaoke' ? '#000000' : '#ffffff';
+          ctx.fillText(cap.text, canvas.width / 2, by + boxH * 0.68, canvas.width - 60);
+        }
+
+        if (vid.paused || vid.ended || vid.currentTime >= stopBound) {
+          cancelAnimationFrame(rafId);
+          vid.pause();
+          voAudioRef.current?.pause();
+          if (recorder.state !== 'inactive') recorder.stop();
+          return;
+        }
+        rafId = requestAnimationFrame(drawFrame);
+      };
+      rafId = requestAnimationFrame(drawFrame);
+
+      await renderDone;
+      const outBlob = new Blob(chunks, { type: 'video/webm' });
+      triggerBlobDownload(outBlob, `vocalwave-${(videoFile?.name || 'video').replace(/\.[^.]+$/, '')}.webm`);
+      toast.success('Exported WebM video');
+    } catch {
+      toast.error('Unable to render WebM video in browser — export SRT/VTT captions instead');
+    } finally {
+      setExportingWebm(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-white">
+            Video Voiceover &amp; Caption Studio
+          </h1>
+          <p className="text-xs sm:text-sm text-[#a1a1aa]">
+            Attach a local video, balance original audio, sync AI speech, and burn timed captions.
+          </p>
+        </div>
+
+        {videoUrl && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={captions.length === 0}
+              onClick={() => exportCaptionsSrt(captions, videoFile?.name || 'video')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-1.5 text-xs font-mono text-white hover:border-white/40 disabled:opacity-40 transition-colors"
+            >
+              <Download className="size-3.5" />
+              SRT
+            </button>
+            <button
+              type="button"
+              disabled={captions.length === 0}
+              onClick={() => exportCaptionsVtt(captions, videoFile?.name || 'video')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-1.5 text-xs font-mono text-white hover:border-white/40 disabled:opacity-40 transition-colors"
+            >
+              <Download className="size-3.5" />
+              VTT
+            </button>
+            <button
+              type="button"
+              disabled={exportingWebm}
+              onClick={handleExportRenderedWebM}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Film className="size-3.5" />
+              {exportingWebm ? 'Rendering WebM...' : 'Export WebM'}
+            </button>
+          </div>
+        )}
+      </header>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) loadSelectedVideo(f);
+        }}
+      />
+
+      {voAudioUrl && <audio ref={voAudioRef} src={voAudioUrl} preload="auto" />}
+
+      {!videoUrl ? (
+        /* Drag-and-Drop Video Upload Zone */
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          className={`vw-glass flex min-h-[340px] flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-colors ${
+            isDragging
+              ? 'border-white'
+              : 'border-white/15 hover:border-white/35'
+          }`}
+        >
+          <div className="flex size-12 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-white">
+            <Upload className="size-5" />
+          </div>
+          <h2 className="mt-4 font-display text-lg font-semibold text-white">
+            Drop a video file here
+          </h2>
+          <p className="mt-1 max-w-md text-xs sm:text-sm text-[#a1a1aa]">
+            Processed locally in your browser via HTML5 Video and Web Audio. Supports MP4, MOV, and
+            WebM.
+          </p>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="mt-5 rounded-lg bg-white px-5 py-2 text-xs sm:text-sm font-semibold text-black hover:bg-zinc-200 transition-colors"
+          >
+            Select Video File
+          </button>
+        </div>
+      ) : (
+        <div
+          ref={splitContainerRef}
+          className="flex flex-col @[860px]:flex-row gap-4 @[860px]:gap-0 items-stretch"
+        >
+          {/* Left: Live Preview Player + Icon-First Compact Toolbar */}
+          <div
+            style={{ ['--vw-left-pct' as string]: `${splitLeftPct}%` }}
+            className="space-y-4 w-full @[860px]:w-[var(--vw-left-pct)] @[860px]:shrink-0 @[860px]:pr-3 min-w-0"
+          >
+            <div className="relative overflow-hidden rounded-2xl border border-[#27272a] bg-black aspect-video flex items-center justify-center">
+              <video
+                ref={videoRef}
+                src={videoUrl}
+                playsInline
+                onLoadedMetadata={() => {
+                  const dur = videoRef.current?.duration || 0;
+                  setVideoDuration(dur);
+                  setTrimEnd(dur);
+                }}
+                onTimeUpdate={() => {
+                  const t = videoRef.current?.currentTime || 0;
+                  setCurrentTime(t);
+                  if (trimEnd > 0 && t >= trimEnd && !videoRef.current?.paused) {
+                    videoRef.current?.pause();
+                    voAudioRef.current?.pause();
+                    setIsPlaying(false);
+                  }
+                }}
+                onEnded={() => {
+                  setIsPlaying(false);
+                  voAudioRef.current?.pause();
+                }}
+                className="max-h-full w-full object-contain"
+              />
+
+              {/* Overlaid Styled Captions */}
+              {activeCaption && (
+                <div className="pointer-events-none absolute bottom-6 inset-x-4 flex justify-center text-center">
+                  <span className={activeCaptionStyleDef.previewClass}>
+                    {activeCaption.text}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Playhead Scrubbing Bar */}
+            <div className="vw-glass rounded-xl p-3 space-y-2.5">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={togglePlayBoth}
+                  aria-label={isPlaying ? 'Pause video' : 'Play video'}
+                  className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors"
+                >
+                  {isPlaying ? (
+                    <Pause className="size-4 fill-current" />
+                  ) : (
+                    <Play className="size-4 fill-current ml-0.5" />
+                  )}
+                </button>
+
+                <span className="font-mono text-xs tabular-nums text-[#a1a1aa] shrink-0">
+                  {formatDuration(currentTime)} / {formatDuration(videoDuration)}
+                </span>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, videoDuration)}
+                  step={0.1}
+                  value={currentTime}
+                  onChange={(e) => handleSeek(Number(e.target.value))}
+                  aria-label="Video timeline playhead"
+                  className="h-1.5 flex-1 cursor-pointer accent-white"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (videoUrl) URL.revokeObjectURL(videoUrl);
+                    setVideoFile(null);
+                    setVideoUrl(null);
+                  }}
+                  title="Remove video"
+                  aria-label="Remove video"
+                  className="flex size-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:text-white transition-colors"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
+
+              {splitMarkers.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[#a1a1aa]">
+                  <span>Splits:</span>
+                  {splitMarkers.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => handleSeek(s)}
+                      className="hover:text-white underline"
+                    >
+                      {formatDuration(s)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Icon-First Compact Toolbar */}
+            <div className="vw-glass flex flex-wrap items-center gap-2 rounded-xl p-2">
+              <button
+                type="button"
+                title="Trim start and end handles"
+                onClick={() => setActiveTool(activeTool === 'trim' ? 'none' : 'trim')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  activeTool === 'trim'
+                    ? 'bg-white text-black'
+                    : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
+                }`}
+              >
+                <Sliders className="size-3.5" />
+                Trim
+              </button>
+
+              <button
+                type="button"
+                title="Split timeline at playhead"
+                onClick={handleSplitAtPlayhead}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs font-medium text-white hover:border-white/30 transition-colors"
+              >
+                <Scissors className="size-3.5" />
+                Split
+              </button>
+
+              <button
+                type="button"
+                title="Mute original video audio and balance tracks"
+                onClick={() => setActiveTool(activeTool === 'mix' ? 'none' : 'mix')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  activeTool === 'mix'
+                    ? 'bg-white text-black'
+                    : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
+                }`}
+              >
+                {muteOriginalAudio ? (
+                  <VolumeX className="size-3.5" />
+                ) : (
+                  <Volume2 className="size-3.5" />
+                )}
+                Audio Mix
+              </button>
+
+              <button
+                type="button"
+                title="Generate or attach AI Voiceover"
+                onClick={() => setActiveTool(activeTool === 'voice' ? 'none' : 'voice')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  activeTool === 'voice'
+                    ? 'bg-white text-black'
+                    : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
+                }`}
+              >
+                <Mic className="size-3.5" />
+                Sync Voiceover
+              </button>
+
+              <button
+                type="button"
+                title="Generate and style video captions"
+                onClick={() => setActiveTool(activeTool === 'captions' ? 'none' : 'captions')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  activeTool === 'captions'
+                    ? 'bg-white text-black'
+                    : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
+                }`}
+              >
+                <Captions className="size-3.5" />
+                Captions
+              </button>
+            </div>
+          </div>
+
+          {/* Draggable Internal Split Border (@[860px]+) */}
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Drag to resize video preview and tool panel"
+            aria-valuemin={42}
+            aria-valuemax={72}
+            aria-valuenow={splitLeftPct}
+            title="Drag to resize split · Double-click to reset"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setIsSplitDragging(true);
+            }}
+            onDoubleClick={() => {
+              setSplitLeftPct(60);
+              try {
+                localStorage.setItem('vw_video_split_pct', '60');
+              } catch {
+                // ignore
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                setSplitLeftPct((p) => Math.max(42, p - 3));
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                setSplitLeftPct((p) => Math.min(72, p + 3));
+              }
+            }}
+            className="hidden @[860px]:flex relative w-4 shrink-0 cursor-col-resize items-center justify-center group select-none outline-none"
+          >
+            <div
+              className={`h-full w-0.5 transition-colors ${
+                isSplitDragging ? 'bg-white/75' : 'bg-white/10 group-hover:bg-white/40'
+              }`}
+            />
+            <div
+              className={`absolute flex h-10 w-3.5 items-center justify-center rounded-full border transition-all ${
+                isSplitDragging
+                  ? 'border-white/70 bg-white text-black shadow-lg'
+                  : 'border-white/20 bg-[#141418]/95 text-zinc-400 group-hover:border-white/50 group-hover:text-white'
+              }`}
+            >
+              <GripVertical className="size-3" />
+            </div>
+          </div>
+
+          {/* Right: Contextual Tool Panel */}
+          <div className="vw-glass flex-1 min-w-0 rounded-2xl p-5 space-y-4 self-start @[860px]:ml-1">
+            {activeTool === 'trim' && (
+              <div className="space-y-4">
+                <h2 className="font-display text-sm font-semibold text-white">Trim Range</h2>
+                <label className="flex flex-col gap-1 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#a1a1aa]">Start Time</span>
+                    <span className="font-mono text-white">{formatDuration(trimStart)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, trimEnd - 0.5)}
+                    step={0.1}
+                    value={trimStart}
+                    onChange={(e) => setTrimStart(Number(e.target.value))}
+                    className="h-1.5 cursor-pointer accent-white"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#a1a1aa]">End Time</span>
+                    <span className="font-mono text-white">{formatDuration(trimEnd)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={trimStart + 0.5}
+                    max={Math.max(0.5, videoDuration)}
+                    step={0.1}
+                    value={trimEnd}
+                    onChange={(e) => setTrimEnd(Number(e.target.value))}
+                    className="h-1.5 cursor-pointer accent-white"
+                  />
+                </label>
+              </div>
+            )}
+
+            {activeTool === 'mix' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold text-white">Audio Mix</h2>
+                  <button
+                    type="button"
+                    onClick={() => setMuteOriginalAudio((m) => !m)}
+                    className="rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-white hover:border-white/40"
+                  >
+                    {muteOriginalAudio ? 'Unmute Video' : 'Mute Original Audio'}
+                  </button>
+                </div>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#a1a1aa]">Original Video Volume</span>
+                    <span className="font-mono text-white">
+                      {muteOriginalAudio ? 'Muted' : `${Math.round(videoVolume * 100)}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={muteOriginalAudio}
+                    value={videoVolume}
+                    onChange={(e) => setVideoVolume(Number(e.target.value))}
+                    className="h-1.5 cursor-pointer accent-white disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[#a1a1aa]">AI Voiceover Volume</span>
+                    <span className="font-mono text-white">{Math.round(voiceoverVolume * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={voiceoverVolume}
+                    onChange={(e) => setVoiceoverVolume(Number(e.target.value))}
+                    className="h-1.5 cursor-pointer accent-white"
+                  />
+                </label>
+              </div>
+            )}
+
+            {activeTool === 'voice' && (
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold text-white">
+                    Sync AI Voiceover
+                  </h2>
+                  {voLabel && (
+                    <span className="font-mono text-[11px] text-[#a1a1aa] truncate max-w-[140px]">
+                      {voLabel}
+                    </span>
+                  )}
+                </div>
+
+                {libraryTracks.length > 0 && (
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-[#a1a1aa]">Or attach from Library</span>
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (e.target.value) handleAttachLibraryTrack(e.target.value);
+                      }}
+                      className="rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white outline-none"
+                    >
+                      <option value="">Select saved track...</option>
+                      {libraryTracks.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.voice} · {formatDuration(t.durationSec)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[#a1a1aa]">Voice</span>
+                  <select
+                    value={voVoice}
+                    onChange={(e) => setVoVoice(e.target.value as GeminiVoice)}
+                    className="rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white outline-none"
+                  >
+                    {VOICE_CATALOG.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.accent})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <textarea
+                  value={voScript}
+                  onChange={(e) => setVoScript(e.target.value)}
+                  rows={4}
+                  placeholder="Write voiceover script for this video..."
+                  className="cadence-scroll w-full rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+                />
+
+                {voStatus && <p className="text-xs text-[#a1a1aa]">{voStatus}</p>}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={voGenerating}
+                    onClick={handleGenerateVoiceover}
+                    className="flex-1 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap"
+                  >
+                    {voGenerating ? 'Synthesizing...' : 'Generate & Sync'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAutoGenerateCaptions}
+                    className="rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs font-medium text-white hover:border-white/40 transition-colors whitespace-nowrap"
+                  >
+                    Auto Captions
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(activeTool === 'captions' || activeTool === 'none') && (
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold text-white">
+                    Captions &amp; Styling
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleAutoGenerateCaptions}
+                    className="text-xs font-medium text-white hover:underline"
+                  >
+                    Generate Captions
+                  </button>
+                </div>
+
+                {/* Caption Style Selector */}
+                <div className="flex flex-wrap gap-1.5">
+                  {CAPTION_STYLE_OPTIONS.map((styleOpt) => (
+                    <button
+                      key={styleOpt.value}
+                      type="button"
+                      onClick={() => setCaptionStyle(styleOpt.value)}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        captionStyle === styleOpt.value
+                          ? 'bg-white text-black'
+                          : 'border border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:text-white'
+                      }`}
+                    >
+                      {styleOpt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Editable Timed Caption Blocks */}
+                {captions.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#27272a] p-4 text-center text-xs text-[#a1a1aa]">
+                    Click Generate Captions above to auto-time blocks from your voiceover script.
+                  </p>
+                ) : (
+                  <div className="cadence-scroll max-h-64 overflow-y-auto space-y-2 pr-1">
+                    {captions.map((block, idx) => (
+                      <div
+                        key={block.id}
+                        className="rounded-lg border border-[#27272a] bg-[#09090b] p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-mono text-[#a1a1aa]">
+                          <span>
+                            {formatDuration(block.startSec)} → {formatDuration(block.endSec)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSeek(block.startSec)}
+                            className="hover:text-white"
+                          >
+                            Jump
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={block.text}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCaptions((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, text: val } : item))
+                            );
+                          }}
+                          className="w-full bg-transparent text-xs text-white outline-none border-b border-transparent focus:border-[#27272a]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

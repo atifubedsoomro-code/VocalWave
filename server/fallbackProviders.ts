@@ -337,6 +337,35 @@ async function convertMp3BuffersToWavBase64(mp3Buffers: Buffer[]): Promise<strin
   }
 }
 
+export async function synthesizeWeilnetWav(
+  text: string,
+  language: string,
+  voice: string
+): Promise<string> {
+  const chunks = splitTextIntoChunks(text, 175);
+  if (chunks.length === 0) throw new Error('Empty script text.');
+  const mp3Buffers: Buffer[] = [];
+  for (const chunk of chunks) {
+    const buf = await fetchWeilnetMp3(chunk, language, voice);
+    if (buf) mp3Buffers.push(buf);
+  }
+  return convertMp3BuffersToWavBase64(mp3Buffers);
+}
+
+export async function synthesizeGoogleTranslateWav(
+  text: string,
+  language: string
+): Promise<string> {
+  const chunks = splitTextIntoChunks(text, 175);
+  if (chunks.length === 0) throw new Error('Empty script text.');
+  const mp3Buffers: Buffer[] = [];
+  for (const chunk of chunks) {
+    const buf = await fetchGoogleTranslateMp3(chunk, language);
+    if (buf) mp3Buffers.push(buf);
+  }
+  return convertMp3BuffersToWavBase64(mp3Buffers);
+}
+
 export async function synthesizeSpeechWithFreeFallback(
   text: string,
   language: string,

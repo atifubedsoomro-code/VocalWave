@@ -1,33 +1,31 @@
-export type BriefingMode = 'briefing' | 'verbatim' | 'dialogue';
+import type { BackgroundSoundId } from '../../shared/ambientSynth';
 
-export type GeminiVoice = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+export type BriefingMode = 'verbatim' | 'briefing' | 'dialogue';
+
+export type GeminiVoice = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr' | 'Elena';
 
 export type DeliveryStyle = 'natural' | 'documentary' | 'broadcast' | 'storytelling';
 
-export type BackgroundSound =
-  | 'none'
-  | 'studio-pad'
-  | 'rain'
-  | 'cafe'
-  | 'lofi-pulse'
-  | 'vinyl';
+export type PurposePresetId =
+  | 'youtube'
+  | 'commercial'
+  | 'podcast'
+  | 'audiobook'
+  | 'tutorial'
+  | 'news'
+  | 'dramatic';
 
-export interface DeveloperApiKeyRecord {
-  id: string;
-  ownerId: string;
-  name: string;
-  keyPrefix: string;
-  keyHash: string;
-  revoked: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
+export type EmotionTag = 'calm' | 'energetic' | 'whisper' | 'urgent' | 'professional';
+
+export type BackgroundSound = BackgroundSoundId;
 
 export type BriefingCategory =
-  | 'Tech & AI'
-  | 'Research'
-  | 'Business'
-  | 'Culture'
+  | 'YouTube'
+  | 'Commercial'
+  | 'Podcast'
+  | 'Audiobook'
+  | 'Tutorial'
+  | 'News'
   | 'Notes';
 
 export type LanguageCode =
@@ -43,6 +41,31 @@ export type LanguageCode =
   | 'hi-IN'
   | 'ar-XA'
   | 'tr-TR';
+
+export interface VoiceProfile {
+  id: GeminiVoice;
+  name: string;
+  gender: 'Female' | 'Male';
+  age: 'Young Adult' | 'Adult' | 'Mature';
+  accent: string;
+  languageCode: LanguageCode;
+  tone: string;
+  description: string;
+  demoUrl: string;
+  sampleLine: string;
+}
+
+export interface PurposePreset {
+  id: PurposePresetId;
+  label: string;
+  category: BriefingCategory;
+  deliveryStyle: DeliveryStyle;
+  emotion: EmotionTag;
+  stability: number;
+  speed: number;
+  pitch: number;
+  sampleScript: string;
+}
 
 export interface DialogueTurn {
   speaker: string;
@@ -61,6 +84,11 @@ export interface BriefingTrack {
   secondaryVoice?: GeminiVoice;
   language: LanguageCode;
   category: BriefingCategory;
+  emotion?: EmotionTag;
+  purpose?: PurposePresetId;
+  providerUsed?: string;
+  usedBrowserFallback?: boolean;
+  mimeType?: string;
   durationSec: number;
   byteLength: number;
   coverUrl: string;
@@ -78,21 +106,18 @@ export interface SavedOfflinePlaylist {
   totalBytes: number;
 }
 
-export interface SynthesizeResponse {
-  title: string;
-  summary: string;
-  keyTakeaways: string[];
-  scriptText: string;
-  turns?: DialogueTurn[];
-  mode: BriefingMode;
-  voice: GeminiVoice;
-  secondaryVoice?: GeminiVoice;
-  language: LanguageCode;
-  category: BriefingCategory;
-  audioBase64: string;
-  mimeType: string;
-  durationSec: number;
-  byteLength: number;
+export type CaptionStylePreset =
+  | 'clean'
+  | 'bold-pop'
+  | 'karaoke'
+  | 'neon-outline'
+  | 'boxed';
+
+export interface CaptionBlock {
+  id: string;
+  startSec: number;
+  endSec: number;
+  text: string;
 }
 
 export interface CookiePreferences {
@@ -104,6 +129,7 @@ export interface CookiePreferences {
 
 export interface OnboardingState {
   completed: boolean;
+  userName?: string;
   referralSource: string;
   referralDetail?: string;
   preferredCategory?: BriefingCategory;

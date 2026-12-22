@@ -39,7 +39,7 @@ const DEFAULT_PREFS: UserPrefs = {
   secondaryVoice: 'Puck',
   mode: 'briefing',
   language: 'en-US',
-  category: 'Tech & AI',
+  category: 'YouTube',
   targetMinutes: 1,
 };
 
@@ -52,9 +52,10 @@ const DEFAULT_COOKIES: CookiePreferences = {
 
 const DEFAULT_ONBOARDING: OnboardingState = {
   completed: false,
+  userName: '',
   referralSource: '',
   referralDetail: '',
-  preferredCategory: 'Tech & AI',
+  preferredCategory: 'YouTube',
 };
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -89,12 +90,7 @@ export function base64ToWavBlob(base64: string, mimeType = 'audio/wav'): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
-export async function saveTrackAudio(
-  trackId: string,
-  base64: string,
-  mimeType = 'audio/wav'
-): Promise<Blob> {
-  const blob = base64ToWavBlob(base64, mimeType);
+export async function saveTrackAudioBlob(trackId: string, blob: Blob): Promise<Blob> {
   memoryBlobCache.set(trackId, blob);
 
   try {
@@ -109,6 +105,15 @@ export async function saveTrackAudio(
     console.warn('IndexedDB audio save skipped, using memory cache:', err);
   }
   return blob;
+}
+
+export async function saveTrackAudio(
+  trackId: string,
+  base64: string,
+  mimeType = 'audio/wav'
+): Promise<Blob> {
+  const blob = base64ToWavBlob(base64, mimeType);
+  return saveTrackAudioBlob(trackId, blob);
 }
 
 export async function getTrackAudioBlob(trackId: string): Promise<Blob | null> {

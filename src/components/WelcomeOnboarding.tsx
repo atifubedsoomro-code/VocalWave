@@ -1,0 +1,571 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowRight, Pause, Play, Volume2 } from 'lucide-react';
+import { playBackgroundSoundDemo, stopBackgroundSoundDemo } from '../lib/ambientDemoPlayer';
+import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
+import type { OnboardingState } from '../types/briefing';
+import { SplitActionButton } from './StudioButtons';
+import { VocalWaveLogo } from './VocalWaveLogo';
+import { GlassSlideToConfirm } from './liquid-glass/glass-slide-to-confirm';
+
+interface WelcomeOnboardingProps {
+  initialState: OnboardingState;
+  onComplete: (state: OnboardingState) => void;
+}
+
+const REFERRAL_OPTIONS = [
+  'YouTube',
+  'X / Twitter',
+  'TikTok / Reels',
+  'Instagram',
+  'LinkedIn',
+  'Friend',
+  'Google Search',
+  'Other',
+];
+
+export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardingProps) {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [name, setName] = useState(initialState.userName || '');
+  const [referralSource, setReferralSource] = useState(initialState.referralSource || '');
+  const [otherDetail, setOtherDetail] = useState(initialState.referralDetail || '');
+
+  const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [isPlayingWelcome, setIsPlayingWelcome] = useState(false);
+  const [welcomeReady, setWelcomeReady] = useState(false);
+  const [hasPlayedCharonOnce, setHasPlayedCharonOnce] = useState(false);
+  const [statusLabel, setStatusLabel] = useState('');
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const freqBinsRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const isPlayingRef = useRef(false);
+  const isSynthesizingRef = useRef(false);
+
+  isPlayingRef.current = isPlayingWelcome;
+  isSynthesizingRef.current = isSynthesizing;
+
+  const cleanName = name.trim() || 'Creator';
+  const resolvedPlatform =
+    referralSource === 'Other'
+      ? otherDetail.trim() || 'the web'
+      : referralSource || 'the web';
+
+  const cleanupWelcomeAudio = useCallback(() => {
+    stopBackgroundSoundDemo();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    const el = audioRef.current;
+    if (el) {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    }
+    if (objectUrlRef.current) {
+      revokeManagedAudioUrl(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+    setIsPlayingWelcome(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupWelcomeAudio();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+      }
+    };
+  }, [cleanupWelcomeAudio]);
+
+  const attachAudioAnalyser = (audioEl: HTMLAudioElement) => {
+    try {
+      if (analyserRef.current) return;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = audioCtxRef.current || new Ctx();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaElementSource(audioEl);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.82;
+      source.connect(analyser);
+      analyser.connect(ctx.destination);
+      analyserRef.current = analyser;
+      freqBinsRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    } catch {
+      // Fallback safely to smooth organic wave animation
+    }
+  };
+
+  const triggerWelcomeSynthesis = useCallback(async () => {
+    cleanupWelcomeAudio();
+    setStep(3);
+    setIsSynthesizing(true);
+    setWelcomeReady(false);
+    setHasPlayedCharonOnce(false);
+    setStatusLabel('Composing Charon welcome with Ocean Surf Waves...');
+
+    // Pre-unlock AudioContext synchronously on user click so autoplay succeeds cleanly
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (Ctx) {
+        const ctx = audioCtxRef.current || new Ctx();
+        audioCtxRef.current = ctx;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    const welcomeScript = `Hello ${cleanName} [1s], Welcome to VocalWave. [0.5s] We are glad you heard about us on ${resolvedPlatform} — you can create expressive studio sound by just typing or pasting the text.`;
+
+    try {
+      const res = await generateSpeechWithRouter({
+        text: welcomeScript,
+        voiceId: 'Charon',
+        language: 'en-GB',
+        deliveryStyle: 'natural',
+        emotion: 'calm',
+        stability: 62,
+        speed: 0.98,
+        pitch: 0,
+        backgroundSound: 'ocean-waves',
+        backgroundVolume: 24,
+        globalTimeoutMs: 45000,
+        onStatusUpdate: (msg) => setStatusLabel(msg),
+      });
+
+      setIsSynthesizing(false);
+
+      if (res.audioUrl && !res.usedBrowserFallback && audioRef.current) {
+        objectUrlRef.current = res.audioUrl;
+        const el = audioRef.current;
+        el.src = res.audioUrl;
+        el.load();
+        attachAudioAnalyser(el);
+        setWelcomeReady(true);
+        setStatusLabel('Charon · Calm Conversational · Ocean Surf Waves');
+        try {
+          if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+            await audioCtxRef.current.resume();
+          }
+          await el.play();
+          setIsPlayingWelcome(true);
+        } catch {
+          setIsPlayingWelcome(false);
+          setStatusLabel('Tap Play to hear Charon welcome and unlock');
+        }
+      } else {
+        // Browser speechSynthesis ran; pair with ocean surf waves and unlock once finished
+        setWelcomeReady(true);
+        setIsPlayingWelcome(true);
+        setStatusLabel('Charon Welcome · Ocean Surf Waves');
+        playBackgroundSoundDemo('ocean-waves', 24, () => {
+          setIsPlayingWelcome(false);
+          setHasPlayedCharonOnce(true);
+        }).catch(() => {
+          setIsPlayingWelcome(false);
+          setHasPlayedCharonOnce(true);
+        });
+      }
+    } catch {
+      setIsSynthesizing(false);
+      setWelcomeReady(true);
+      setStatusLabel('Tap Play to hear Ocean Surf Waves and unlock');
+    }
+  }, [cleanName, cleanupWelcomeAudio, resolvedPlatform]);
+
+  const handleTogglePlay = async () => {
+    const el = audioRef.current;
+    if (!el || !objectUrlRef.current) {
+      if (isPlayingWelcome) {
+        stopBackgroundSoundDemo();
+        setIsPlayingWelcome(false);
+      } else {
+        setIsPlayingWelcome(true);
+        playBackgroundSoundDemo('ocean-waves', 24, () => {
+          setIsPlayingWelcome(false);
+          setHasPlayedCharonOnce(true);
+        }).catch(() => {
+          setIsPlayingWelcome(false);
+          setHasPlayedCharonOnce(true);
+        });
+      }
+      return;
+    }
+
+    if (!el.paused) {
+      el.pause();
+      setIsPlayingWelcome(false);
+    } else {
+      try {
+        if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+          await audioCtxRef.current.resume();
+        }
+        await el.play();
+        setIsPlayingWelcome(true);
+      } catch {
+        setIsPlayingWelcome(false);
+      }
+    }
+  };
+
+  // Combined Ocean Surf Waves + Soundwaves Live Canvas on Step 3
+  useEffect(() => {
+    if (step !== 3) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const resize = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || 260;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    let rafId = 0;
+    const start = performance.now();
+
+    const draw = (now: number) => {
+      const elapsed = (now - start) / 1000;
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || 260;
+      ctx.clearRect(0, 0, w, h);
+
+      let energy = isPlayingRef.current ? 0.55 : isSynthesizingRef.current ? 0.34 : 0.16;
+      const bins = freqBinsRef.current;
+      if (analyserRef.current && bins && isPlayingRef.current) {
+        analyserRef.current.getByteFrequencyData(bins);
+        let sum = 0;
+        for (let i = 0; i < bins.length; i++) sum += bins[i];
+        const avg = sum / (bins.length * 255);
+        energy = Math.max(0.2, Math.min(1.15, 0.25 + avg * 2.1));
+      }
+
+      // 1. Three Rolling Ocean Surf Wave Crests (low-frequency curling surf)
+      const oceanLayers = [
+        { amp: 20, freq: 0.0065, speed: 0.85, baseY: h * 0.62, alpha: 0.11, fill: 0.045 },
+        { amp: 15, freq: 0.0105, speed: -1.15, baseY: h * 0.69, alpha: 0.18, fill: 0.06 },
+        { amp: 11, freq: 0.0155, speed: 1.55, baseY: h * 0.76, alpha: 0.28, fill: 0.08 },
+      ];
+
+      oceanLayers.forEach((layer, idx) => {
+        ctx.beginPath();
+        const swell = 1 + Math.sin(elapsed * 0.7 + idx) * 0.22 + energy * 0.32;
+        for (let x = 0; x <= w; x += 6) {
+          const y =
+            layer.baseY +
+            Math.sin(x * layer.freq + elapsed * layer.speed) * layer.amp * swell +
+            Math.cos(x * layer.freq * 1.9 - elapsed * layer.speed * 0.6) * (layer.amp * 0.38);
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = `rgba(255, 255, 255, ${layer.alpha})`;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, layer.baseY - 25, 0, h);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${layer.fill})`);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+      });
+
+      // 2. High-Detail Soundwave Filaments & Frequency Bars riding the Ocean Horizon
+      const barCount = Math.min(72, Math.max(36, Math.floor(w / 14)));
+      const horizonY = h * 0.48;
+      for (let i = 0; i < barCount; i++) {
+        const ratio = i / (barCount - 1);
+        const x = ratio * w;
+        const binVal =
+          bins && analyserRef.current && isPlayingRef.current
+            ? bins[Math.floor(ratio * (bins.length - 1))] / 255
+            : 0;
+        const harmonic =
+          Math.abs(Math.sin(ratio * Math.PI * 5 - elapsed * 3.4)) * 0.55 +
+          Math.abs(Math.cos(ratio * Math.PI * 9 + elapsed * 2.2)) * 0.3;
+        const waveEnvelope = Math.sin(ratio * Math.PI);
+        const surfLift = Math.sin(x * 0.008 + elapsed * 1.1) * 14;
+        const height =
+          (8 + (harmonic * 34 + binVal * 62) * energy) * waveEnvelope;
+
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.22 + waveEnvelope * 0.58 * energy).toFixed(2)})`;
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x, horizonY + surfLift - height * 0.5);
+        ctx.lineTo(x, horizonY + surfLift + height * 0.5);
+        ctx.stroke();
+      }
+
+      // 3. Crisp Dual Acoustic Sine Ribbons
+      for (let r = 0; r < 2; r++) {
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 4) {
+          const normX = x / w;
+          const env = Math.sin(normX * Math.PI);
+          const y =
+            horizonY +
+            Math.sin(x * 0.008 + elapsed * 1.1) * 14 +
+            Math.sin(x * (0.024 + r * 0.011) - elapsed * (3.2 + r * 1.4)) *
+              (12 + energy * 24) *
+              env;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = r === 0 ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = r === 0 ? 1.6 : 1;
+        ctx.stroke();
+      }
+
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [step]);
+
+  const finishOnboarding = async () => {
+    cleanupWelcomeAudio();
+    onComplete({
+      completed: true,
+      userName: cleanName,
+      referralSource: referralSource || 'Direct',
+      referralDetail: referralSource === 'Other' ? otherDetail.trim() : undefined,
+      preferredCategory: 'YouTube',
+    });
+  };
+
+  const canContinueStep2 =
+    Boolean(referralSource) && (referralSource !== 'Other' || otherDetail.trim().length > 0);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Welcome to VocalWave"
+      className="fixed inset-0 z-50 flex flex-col justify-between bg-black text-white overflow-y-auto"
+    >
+      <audio
+        ref={audioRef}
+        preload="auto"
+        onPlay={() => setIsPlayingWelcome(true)}
+        onPause={() => setIsPlayingWelcome(false)}
+        onEnded={() => {
+          setIsPlayingWelcome(false);
+          setHasPlayedCharonOnce(true);
+          setStatusLabel('Charon · Welcome complete — slide below to enter');
+        }}
+      />
+
+      {/* Minimal Top Brand Mark Only */}
+      <div className="flex items-center justify-center pt-8 sm:pt-12">
+        <div className="flex items-center gap-2.5">
+          <VocalWaveLogo size="sm" active={isSynthesizing || isPlayingWelcome} />
+          <span className="font-display text-sm font-medium tracking-[0.18em] uppercase text-white/90">
+            VocalWave
+          </span>
+        </div>
+      </div>
+
+      {/* Center Minimalist Step Canvas */}
+      <div className="relative flex-1 flex flex-col items-center justify-center px-6 py-10">
+        {step === 1 && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (name.trim().length >= 1) setStep(2);
+            }}
+            className="vw-fade-slide-up w-full max-w-md flex flex-col items-center text-center gap-7"
+          >
+            <label
+              htmlFor="vw-welcome-name"
+              className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-white"
+            >
+              What is your Name?
+            </label>
+
+            <input
+              id="vw-welcome-name"
+              type="text"
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Type your name..."
+              className="w-full border-b border-white/25 bg-transparent pb-3 text-center font-display text-xl sm:text-2xl text-white placeholder:text-zinc-600 outline-none focus:border-white transition-colors"
+            />
+
+            <SplitActionButton
+              type="submit"
+              label="Next"
+              icon={<ArrowRight className="size-4" />}
+              disabled={name.trim().length === 0}
+              className="!h-9 !text-xs"
+            />
+          </form>
+        )}
+
+        {step === 2 && (
+          <div className="vw-fade-slide-up w-full max-w-lg flex flex-col items-center text-center gap-7">
+            <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
+              How did you hear us?
+            </h1>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {REFERRAL_OPTIONS.map((opt) => {
+                const selected = referralSource === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setReferralSource(opt)}
+                    className={`vw-btn-sheen rounded-full border px-4 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                      selected
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/20 bg-transparent text-zinc-300 hover:border-white/50 hover:text-white'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+
+            {referralSource === 'Other' && (
+              <input
+                type="text"
+                autoFocus
+                value={otherDetail}
+                onChange={(e) => setOtherDetail(e.target.value)}
+                placeholder="Tell us where you heard about VocalWave..."
+                aria-label="Other referral source"
+                className="w-full max-w-sm border-b border-white/25 bg-transparent pb-2.5 text-center font-display text-base text-white placeholder:text-zinc-600 outline-none focus:border-white transition-colors"
+              />
+            )}
+
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="text-xs text-zinc-500 hover:text-white transition-colors"
+              >
+                Back
+              </button>
+              <SplitActionButton
+                label="Next"
+                icon={<ArrowRight className="size-4" />}
+                disabled={!canContinueStep2}
+                onClick={triggerWelcomeSynthesis}
+                className="!h-9 !text-xs"
+              />
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="vw-fade-slide-up relative w-full max-w-3xl flex flex-col items-center text-center gap-6">
+            <div className="space-y-2 max-w-xl">
+              <h1
+                className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white leading-snug"
+                style={{ textWrap: 'balance' }}
+              >
+                Hello {cleanName}, Welcome to VocalWave.
+              </h1>
+              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                We are glad you heard about us on{' '}
+                <span className="text-white font-medium">{resolvedPlatform}</span> — you can create
+                expressive studio sound by just typing or pasting the text.
+              </p>
+            </div>
+
+            {/* Combined Real Ocean Surf Waves + Soundwaves Visualization Canvas */}
+            <div className="relative w-full h-56 sm:h-64 overflow-hidden">
+              <canvas
+                ref={canvasRef}
+                aria-label="Ocean surf and vocal soundwave visualization"
+                className="h-full w-full block"
+              />
+
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  disabled={isSynthesizing && !welcomeReady}
+                  aria-label={isPlayingWelcome ? 'Pause welcome audio' : 'Play welcome audio'}
+                  className="flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40"
+                >
+                  {isPlayingWelcome ? (
+                    <Pause className="size-4 fill-current" />
+                  ) : (
+                    <Play className="size-4 fill-current ml-0.5" />
+                  )}
+                </button>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-300 whitespace-nowrap">
+                  <Volume2 className="size-3.5 text-white/75 shrink-0" />
+                  {statusLabel || 'Charon · Ocean Surf Waves'}
+                </span>
+              </div>
+            </div>
+
+            {/* Button 2 Interactive Slide-to-Explore Track (Locked until Charon completes 1 playback) */}
+            <div
+              className={`w-full max-w-sm pt-2 transition-opacity duration-300 ${
+                hasPlayedCharonOnce ? 'opacity-100' : 'opacity-45 cursor-not-allowed'
+              }`}
+            >
+              <GlassSlideToConfirm
+                size="lg"
+                disabled={!hasPlayedCharonOnce}
+                fillClassName="bg-white text-black"
+                pendingLabel="Entering Studio"
+                successLabel="Welcome"
+                onConfirm={finishOnboarding}
+              >
+                {hasPlayedCharonOnce
+                  ? 'Slide to explore VocalWave'
+                  : 'Listen to Charon voice to unlock...'}
+              </GlassSlideToConfirm>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Subtle clean step indicator dots only */}
+      <div className="flex items-center justify-center gap-2 pb-8" aria-hidden="true">
+        {[1, 2, 3].map((n) => (
+          <span
+            key={n}
+            className={`h-1 rounded-full transition-all duration-300 ${
+              step === n ? 'w-6 bg-white' : 'w-1.5 bg-white/20'
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}

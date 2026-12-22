@@ -9,16 +9,12 @@ import {
   type BackgroundSoundType,
 } from './server/audioMixer';
 import {
-  mintDeveloperApiKey,
-  revokeDeveloperApiKey,
-  verifyDeveloperApiKey,
-  verifyFirebaseIdToken,
-} from './server/apiKeys';
-import {
   buildDeterministicFallbackScript,
   generateScriptWithFreeFallback,
   synthesizeDialogueWithFreeFallback,
+  synthesizeGoogleTranslateWav,
   synthesizeSpeechWithFreeFallback,
+  synthesizeWeilnetWav,
 } from './server/fallbackProviders';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -554,12 +550,14 @@ async function startServer() {
     const baseUrl = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
     const routes = [
       { path: '/', priority: '1.0', changefreq: 'weekly' },
-      { path: '/create', priority: '0.9', changefreq: 'weekly' },
-      { path: '/playlist', priority: '0.8', changefreq: 'weekly' },
-      { path: '/offline', priority: '0.7', changefreq: 'weekly' },
-      { path: '/export', priority: '0.7', changefreq: 'weekly' },
-      { path: '/api-access', priority: '0.8', changefreq: 'weekly' },
-      { path: '/privacy', priority: '0.5', changefreq: 'monthly' },
+      { path: '/studio', priority: '0.95', changefreq: 'weekly' },
+      { path: '/voiceovers', priority: '0.9', changefreq: 'weekly' },
+      { path: '/library', priority: '0.8', changefreq: 'weekly' },
+      { path: '/voices', priority: '0.8', changefreq: 'weekly' },
+      { path: '/documentation', priority: '0.7', changefreq: 'monthly' },
+      { path: '/policy', priority: '0.4', changefreq: 'monthly' },
+      { path: '/support', priority: '0.6', changefreq: 'monthly' },
+      { path: '/dev', priority: '0.5', changefreq: 'monthly' },
     ];
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${routes
       .map(
@@ -618,144 +616,113 @@ async function startServer() {
   });
 
   // =========================================================================
-  // Developer API Key Issuance & Public VocalWave Voiceover API v1
+  // Ordered Waterfall TTS Endpoints (Primary Engine, Backup A, Backup B)
   // =========================================================================
 
-  app.post('/api/developer/keys', async (req, res) => {
+  app.post('/api/tts', async (req, res) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (!idToken) {
-        res.status(401).json({ error: 'Sign in with Google first to create a VocalWave API key.' });
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (text.length < 2) {
+        res.status(400).json({ error: 'Provide at least 2 characters of script.' });
         return;
       }
 
-      const verifiedUser = await verifyFirebaseIdToken(idToken);
-      const keyName = typeof req.body?.name === 'string' ? req.body.name : 'Production Voiceover Key';
-      const issued = mintDeveloperApiKey(verifiedUser.uid, keyName);
-      res.status(201).json({
-        id: issued.id,
-        ownerId: issued.ownerId,
-        name: issued.name,
-        keyPrefix: issued.keyPrefix,
-        keyHash: issued.keyHash,
-        apiKey: issued.apiKey,
-        revoked: false,
-        createdAt: issued.createdAt,
-        updatedAt: issued.updatedAt,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to issue developer API key.';
-      res.status(401).json({ error: msg });
-    }
-  });
-
-  app.post('/api/developer/keys/:id/revoke', async (req, res) => {
-    try {
-      const authHeader = req.headers.authorization || '';
-      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (!idToken) {
-        res.status(401).json({ error: 'Authentication required to revoke API keys.' });
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'Primary voice engine unavailable; failing over.' });
         return;
       }
 
-      const verifiedUser = await verifyFirebaseIdToken(idToken);
-      const keyId = typeof req.params.id === 'string' ? req.params.id.slice(0, 80) : '';
-      const revoked = revokeDeveloperApiKey(keyId, verifiedUser.uid);
-      if (!revoked) {
-        res.status(403).json({ error: 'Not authorized to revoke this API key.' });
-        return;
-      }
-      res.json({ ok: true, id: keyId, revoked: true });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to revoke API key.';
-      res.status(401).json({ error: msg });
-    }
-  });
+      const voice = req.body?.voice && VALID_VOICES.has(req.body.voice) ? req.body.voice : 'Kore';
+      const language =
+        req.body?.language && LANGUAGE_NAMES[req.body.language] ? req.body.language : 'en-US';
+      const deliveryStyle =
+        typeof req.body?.deliveryStyle === 'string' ? req.body.deliveryStyle : 'natural';
+      const emotion = typeof req.body?.emotion === 'string' ? req.body.emotion : 'professional';
+      const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
+      const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
 
-  app.get('/api/v1/voices', (_req, res) => {
-    res.json({
-      voices: Array.from(VALID_VOICES),
-      languages: Object.entries(LANGUAGE_NAMES).map(([code, name]) => ({ code, name })),
-      deliveryStyles: ['natural', 'documentary', 'broadcast', 'storytelling'],
-      modes: ['verbatim', 'briefing', 'dialogue'],
-      backgroundSounds: ['none', 'studio-pad', 'rain', 'cafe', 'lofi-pulse', 'vinyl'],
-    });
-  });
-
-  app.post('/api/v1/speech', async (req, res) => {
-    try {
-      const authHeader = req.headers.authorization || '';
-      const bearerKey = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      const headerKey =
-        typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
-      const apiKey = bearerKey || headerKey;
-
-      const verifiedKey = verifyDeveloperApiKey(apiKey);
-      if (!verifiedKey) {
-        res.status(401).json({
-          error:
-            'Invalid or missing VocalWave API key. Generate a key at /api-access and pass it via Authorization: Bearer vw_live_... or x-api-key.',
-        });
-        return;
-      }
-
-      const textInput =
-        typeof req.body?.text === 'string'
-          ? req.body.text
-          : typeof req.body?.sourceText === 'string'
-            ? req.body.sourceText
-            : '';
-
-      if (textInput.trim().length < 5) {
-        res.status(400).json({ error: 'Provide a "text" field with at least 5 characters.' });
-        return;
-      }
-
-      const format = req.body?.format === 'wav' ? 'wav' : 'json';
-      const result = await runBriefingPipeline({
-        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
-        sourceText: textInput.slice(0, 15000),
-        mode:
-          req.body?.mode === 'briefing' || req.body?.mode === 'dialogue'
-            ? req.body.mode
-            : 'verbatim',
-        voice: req.body?.voice,
-        secondaryVoice: req.body?.secondaryVoice,
-        language: req.body?.language,
-        category: typeof req.body?.category === 'string' ? req.body.category : 'Notes',
-        deliveryStyle: req.body?.deliveryStyle,
-        stability: req.body?.stability,
-        backgroundSound: req.body?.backgroundSound,
-        backgroundVolume: req.body?.backgroundVolume,
-        targetMinutes: req.body?.targetMinutes,
+      const ttsInteraction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: cleanPlainTextForSpeech(text, true).slice(0, 3600),
+            annotations: [{ type: 'speech_metadata', style: `${deliveryStyle}, ${emotion} studio delivery` }],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: { speech_config: [{ language, voice }] },
+        store: false,
       });
 
-      if (format === 'wav') {
-        const wavBuffer = Buffer.from(result.audioBase64, 'base64');
-        res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('Content-Disposition', 'inline; filename="vocalwave-speech.wav"');
-        res.setHeader('X-VocalWave-Duration', String(result.durationSec));
-        res.send(wavBuffer);
+      const rawBase64 = ttsInteraction.output_audio?.data;
+      if (!rawBase64) {
+        res.status(502).json({ error: 'Empty audio from primary engine.' });
         return;
       }
 
-      res.json({
-        voice: result.voice,
-        language: result.language,
-        mode: result.mode,
-        backgroundSound: result.backgroundSound,
-        backgroundVolume: result.backgroundVolume,
-        durationSec: result.durationSec,
-        byteLength: result.byteLength,
-        mimeType: result.mimeType,
-        scriptText: result.scriptText,
-        audioBase64: result.audioBase64,
-      });
+      const finalBase64 =
+        backgroundSound !== 'none'
+          ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
+          : rawBase64;
+      const wavBuffer = Buffer.from(finalBase64, 'base64');
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
+      res.status(200).send(wavBuffer);
     } catch (err) {
       const formatted = formatGeminiError(err);
-      const code = (err as { statusCode?: number })?.statusCode || formatted.status;
-      res.status(code).json({ error: formatted.message });
+      res.status(formatted.status >= 400 ? formatted.status : 503).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/tts/backup-a', async (req, res) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (text.length < 2) {
+        res.status(400).json({ error: 'Provide at least 2 characters of script.' });
+        return;
+      }
+      const voice = typeof req.body?.voice === 'string' ? req.body.voice : 'Kore';
+      const language =
+        req.body?.language && LANGUAGE_NAMES[req.body.language] ? req.body.language : 'en-US';
+      const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
+      const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
+
+      let wavBase64 = await synthesizeWeilnetWav(text.slice(0, 2400), language, voice);
+      if (backgroundSound !== 'none') {
+        wavBase64 = mixBackgroundSoundIntoWav(wavBase64, backgroundSound, backgroundVolume);
+      }
+
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
+      res.status(200).send(Buffer.from(wavBase64, 'base64'));
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Backup Engine A busy.' });
+    }
+  });
+
+  app.post('/api/tts/backup-b', async (req, res) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (text.length < 2) {
+        res.status(400).json({ error: 'Provide at least 2 characters of script.' });
+        return;
+      }
+      const language =
+        req.body?.language && LANGUAGE_NAMES[req.body.language] ? req.body.language : 'en-US';
+      const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
+      const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
+
+      let wavBase64 = await synthesizeGoogleTranslateWav(text.slice(0, 2400), language);
+      if (backgroundSound !== 'none') {
+        wavBase64 = mixBackgroundSoundIntoWav(wavBase64, backgroundSound, backgroundVolume);
+      }
+
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('X-VocalWave-Provider', 'Backup Engine B');
+      res.status(200).send(Buffer.from(wavBase64, 'base64'));
+    } catch (err) {
+      res.status(503).json({ error: err instanceof Error ? err.message : 'Backup Engine B busy.' });
     }
   });
 
