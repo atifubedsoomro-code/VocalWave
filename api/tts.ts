@@ -1,8 +1,15 @@
 import { GoogleGenAI } from '@google/genai';
+import { mixBackgroundSoundIntoWav, sanitizeBackgroundSound } from '../server/audioMixer';
+import {
+  cleanSpeechForServerless,
+  parseJsonBody,
+  synthesizeGoogleTranslateMp3Buffer,
+  synthesizeWeilnetMp3Buffer,
+} from '../server/serverlessTts';
 
 interface ServerlessReq {
   method?: string;
-  body?: Record<string, unknown>;
+  body?: unknown;
 }
 
 interface ServerlessRes {
@@ -14,32 +21,15 @@ interface ServerlessRes {
 
 const VALID_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
 
-const WEILNET_MAP: Record<string, Record<string, string>> = {
-  'en-US': { Kore: 'en_us_001', Zephyr: 'en_us_002', Puck: 'en_us_006', Charon: 'en_us_007', Fenrir: 'en_us_009' },
-  'en-GB': { Kore: 'en_uk_001', Zephyr: 'en_uk_001', Puck: 'en_uk_003', Charon: 'en_uk_003', Fenrir: 'en_uk_003' },
-  'es-ES': { Kore: 'es_002', Zephyr: 'es_002', Puck: 'es_mx_002', Charon: 'es_mx_002', Fenrir: 'es_mx_002' },
-  'fr-FR': { Kore: 'fr_001', Zephyr: 'fr_001', Puck: 'fr_002', Charon: 'fr_002', Fenrir: 'fr_002' },
-  'de-DE': { Kore: 'de_001', Zephyr: 'de_001', Puck: 'de_002', Charon: 'de_002', Fenrir: 'de_002' },
-  'ja-JP': { Kore: 'jp_001', Zephyr: 'jp_003', Puck: 'jp_006', Charon: 'jp_006', Fenrir: 'jp_005' },
-  'ko-KR': { Kore: 'kr_002', Zephyr: 'kr_003', Puck: 'kr_004', Charon: 'kr_004', Fenrir: 'kr_004' },
-  'pt-BR': { Kore: 'br_003', Zephyr: 'br_001', Puck: 'br_005', Charon: 'br_005', Fenrir: 'br_005' },
-};
-
-const TRANSLATE_LANG: Record<string, string> = {
-  'en-US': 'en', 'en-GB': 'en', 'es-ES': 'es', 'fr-FR': 'fr',
-  'de-DE': 'de', 'ja-JP': 'ja', 'ko-KR': 'ko', 'pt-BR': 'pt',
-  'it-IT': 'it', 'hi-IN': 'hi', 'ar-XA': 'ar', 'tr-TR': 'tr',
-};
-
 export default async function handler(req: ServerlessReq, res: ServerlessRes) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
 
-  const body = req.body || {};
-  const text = typeof body.text === 'string' ? body.text.trim() : '';
-  if (text.length < 2) {
+  const body = parseJsonBody(req.body);
+  const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+  if (rawText.length < 2) {
     res.status(400).json({ error: 'Provide at least 2 characters of text.' });
     return;
   }
@@ -49,6 +39,9 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
   const language = typeof body.language === 'string' ? body.language : 'en-US';
   const deliveryStyle = typeof body.deliveryStyle === 'string' ? body.deliveryStyle : 'natural';
   const emotion = typeof body.emotion === 'string' ? body.emotion : 'professional';
+  const backgroundSound = sanitizeBackgroundSound(body.backgroundSound);
+  const backgroundVolume = Math.min(45, Math.max(5, Number(body.backgroundVolume ?? 18)));
+  const strictPrimary = body.strictPrimary === true;
 
   // 1. Primary: Gemini TTS via server-side secret GEMINI_API_KEY
   if (process.env.GEMINI_API_KEY) {
@@ -62,70 +55,56 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
         input: [
           {
             type: 'text',
-            text: text.slice(0, 3600),
-            annotations: [{ type: 'speech_metadata', style: `${deliveryStyle}, ${emotion} delivery` }],
+            text: cleanSpeechForServerless(rawText).slice(0, 3600),
+            annotations: [{ type: 'speech_metadata', style: `${deliveryStyle}, ${emotion} studio delivery` }],
           },
         ],
         response_format: { type: 'audio' },
         generation_config: { speech_config: [{ language, voice }] },
         store: false,
       });
-      const base64 = interaction.output_audio?.data;
-      if (base64) {
-        const buf = Buffer.from(base64, 'base64');
+      const rawBase64 = interaction.output_audio?.data;
+      if (rawBase64) {
+        const finalBase64 =
+          backgroundSound !== 'none'
+            ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
+            : rawBase64;
+        const buf = Buffer.from(finalBase64, 'base64');
         res.setHeader('Content-Type', 'audio/wav');
         res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
+        res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
         res.status(200).send(buf);
         return;
       }
     } catch {
-      // fail through to free backup engine
+      // Fail through to backup or strict router failover
     }
   }
 
-  // 2. Serverless Free Backup A: Weilnet Neural TTS
-  const wVoice = WEILNET_MAP[language]?.[voice] || WEILNET_MAP['en-US'][voice] || 'en_us_001';
-  try {
-    const r = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.slice(0, 280), voice: wVoice }),
-      signal: AbortSignal.timeout(12000),
-    });
-    if (r.ok) {
-      const j = (await r.json()) as { success?: boolean; data?: string };
-      if (j.success && j.data) {
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
-        res.status(200).send(Buffer.from(j.data, 'base64'));
-        return;
-      }
-    }
-  } catch {
-    // ignore
+  // When called from VocalWave's client circuit-breaker router, return 503 so
+  // Backup Engine A & Backup Engine B run cleanly with accurate UI status updates.
+  if (strictPrimary) {
+    res.status(503).json({ error: 'Primary voice engine unavailable; failing over.' });
+    return;
   }
 
-  // 3. Serverless Free Backup B: Multilingual Google Translate TTS
-  const tl = TRANSLATE_LANG[language] || 'en';
-  try {
-    const r = await fetch(
-      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text.slice(0, 180))}`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(10000),
-      }
-    );
-    if (r.ok) {
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > 256) {
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('X-VocalWave-Provider', 'Backup Engine B');
-        res.status(200).send(buf);
-        return;
-      }
-    }
-  } catch {
-    // ignore
+  // Direct external API / cURL callers auto-failover seamlessly inside /api/tts
+  const mp3A = await synthesizeWeilnetMp3Buffer(rawText.slice(0, 2400), language, rawVoice);
+  if (mp3A) {
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
+    res.setHeader('X-VocalWave-BgMixed', '0');
+    res.status(200).send(mp3A);
+    return;
+  }
+
+  const mp3B = await synthesizeGoogleTranslateMp3Buffer(rawText.slice(0, 2400), language);
+  if (mp3B) {
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('X-VocalWave-Provider', 'Backup Engine B');
+    res.setHeader('X-VocalWave-BgMixed', '0');
+    res.status(200).send(mp3B);
+    return;
   }
 
   res.status(503).json({ error: 'Voice engines temporarily busy.' });

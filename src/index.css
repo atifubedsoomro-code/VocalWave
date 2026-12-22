@@ -15,12 +15,22 @@
     color: #ffffff;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    overflow: hidden;
+    position: fixed;
+    inset: 0;
+    width: 100%;
     height: 100%;
+    height: 100dvh;
+    overflow: hidden;
     touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     overscroll-behavior: none;
+  }
+
+  #root {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
   }
 
   @media (pointer: coarse) {

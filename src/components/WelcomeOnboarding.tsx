@@ -108,6 +108,9 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
 
   const triggerWelcomeSynthesis = useCallback(async () => {
     cleanupWelcomeAudio();
+    if (typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
     setStep(3);
     setIsSynthesizing(true);
     setWelcomeReady(false);
@@ -364,12 +367,14 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
   const canContinueStep2 =
     Boolean(referralSource) && (referralSource !== 'Other' || otherDetail.trim().length > 0);
 
+  const isWideViewport = typeof window !== 'undefined' && window.innerWidth >= 768;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Welcome to VocalWave"
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-black text-white overflow-y-auto"
+      className="fixed inset-0 z-50 h-dvh w-full flex flex-col justify-between bg-black text-white overflow-hidden px-4 sm:px-6"
     >
       <audio
         ref={audioRef}
@@ -379,12 +384,12 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
         onEnded={() => {
           setIsPlayingWelcome(false);
           setHasPlayedCharonOnce(true);
-          setStatusLabel('Charon · Welcome complete — slide below to enter');
+          setStatusLabel('Charon · Slide below to explore');
         }}
       />
 
       {/* Minimal Top Brand Mark Only */}
-      <div className="flex items-center justify-center pt-8 sm:pt-12">
+      <div className="shrink-0 flex items-center justify-center pt-[max(1.5rem,env(safe-area-inset-top))] sm:pt-10">
         <div className="flex items-center gap-2.5">
           <VocalWaveLogo size="sm" active={isSynthesizing || isPlayingWelcome} />
           <span className="font-display text-sm font-medium tracking-[0.18em] uppercase text-white/90">
@@ -394,14 +399,17 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
       </div>
 
       {/* Center Minimalist Step Canvas */}
-      <div className="relative flex-1 flex flex-col items-center justify-center px-6 py-10">
+      <div className="relative flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-y-auto overscroll-contain py-4">
         {step === 1 && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (name.trim().length >= 1) setStep(2);
+              if (name.trim().length >= 1) {
+                window.scrollTo(0, 0);
+                setStep(2);
+              }
             }}
-            className="vw-fade-slide-up w-full max-w-md flex flex-col items-center text-center gap-7"
+            className="vw-fade-slide-up w-full max-w-md flex flex-col items-center text-center gap-6 sm:gap-7"
           >
             <label
               htmlFor="vw-welcome-name"
@@ -413,9 +421,10 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
             <input
               id="vw-welcome-name"
               type="text"
-              autoFocus
+              autoFocus={isWideViewport}
               value={name}
               onChange={(e) => setName(e.target.value)}
+              onBlur={() => window.scrollTo(0, 0)}
               placeholder="Type your name..."
               className="w-full border-b border-white/25 bg-transparent pb-3 text-center font-display text-xl sm:text-2xl text-white placeholder:text-zinc-600 outline-none focus:border-white transition-colors"
             />
@@ -431,12 +440,12 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
         )}
 
         {step === 2 && (
-          <div className="vw-fade-slide-up w-full max-w-lg flex flex-col items-center text-center gap-7">
+          <div className="vw-fade-slide-up w-full max-w-lg flex flex-col items-center text-center gap-5 sm:gap-7">
             <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
               How did you hear us?
             </h1>
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
               {REFERRAL_OPTIONS.map((opt) => {
                 const selected = referralSource === opt;
                 return (
@@ -444,7 +453,7 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
                     key={opt}
                     type="button"
                     onClick={() => setReferralSource(opt)}
-                    className={`vw-btn-sheen rounded-full border px-4 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                    className={`vw-btn-sheen rounded-full border px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-medium transition-colors ${
                       selected
                         ? 'border-white bg-white text-black'
                         : 'border-white/20 bg-transparent text-zinc-300 hover:border-white/50 hover:text-white'
@@ -459,9 +468,10 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
             {referralSource === 'Other' && (
               <input
                 type="text"
-                autoFocus
+                autoFocus={isWideViewport}
                 value={otherDetail}
                 onChange={(e) => setOtherDetail(e.target.value)}
+                onBlur={() => window.scrollTo(0, 0)}
                 placeholder="Tell us where you heard about VocalWave..."
                 aria-label="Other referral source"
                 className="w-full max-w-sm border-b border-white/25 bg-transparent pb-2.5 text-center font-display text-base text-white placeholder:text-zinc-600 outline-none focus:border-white transition-colors"
@@ -488,15 +498,15 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
         )}
 
         {step === 3 && (
-          <div className="vw-fade-slide-up relative w-full max-w-3xl flex flex-col items-center text-center gap-6">
-            <div className="space-y-2 max-w-xl">
+          <div className="vw-fade-slide-up relative w-full max-w-3xl flex flex-col items-center text-center gap-4 sm:gap-6">
+            <div className="space-y-1.5 sm:space-y-2 max-w-xl px-1">
               <h1
                 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white leading-snug"
                 style={{ textWrap: 'balance' }}
               >
                 Hello {cleanName}, Welcome to VocalWave.
               </h1>
-              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+              <p className="text-xs sm:text-base text-zinc-300 leading-relaxed">
                 We are glad you heard about us on{' '}
                 <span className="text-white font-medium">{resolvedPlatform}</span> — you can create
                 expressive studio sound by just typing or pasting the text.
@@ -504,20 +514,20 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
             </div>
 
             {/* Combined Real Ocean Surf Waves + Soundwaves Visualization Canvas */}
-            <div className="relative w-full h-56 sm:h-64 overflow-hidden">
+            <div className="relative w-full h-40 sm:h-60 overflow-hidden">
               <canvas
                 ref={canvasRef}
                 aria-label="Ocean surf and vocal soundwave visualization"
                 className="h-full w-full block"
               />
 
-              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2.5">
+              <div className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 max-w-full flex items-center gap-2.5 px-2">
                 <button
                   type="button"
                   onClick={handleTogglePlay}
                   disabled={isSynthesizing && !welcomeReady}
                   aria-label={isPlayingWelcome ? 'Pause welcome audio' : 'Play welcome audio'}
-                  className="flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40"
+                  className="shrink-0 flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40"
                 >
                   {isPlayingWelcome ? (
                     <Pause className="size-4 fill-current" />
@@ -525,21 +535,22 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
                     <Play className="size-4 fill-current ml-0.5" />
                   )}
                 </button>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-300 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1.5 max-w-[calc(100vw-6.5rem)] text-[11px] font-mono text-zinc-300">
                   <Volume2 className="size-3.5 text-white/75 shrink-0" />
-                  {statusLabel || 'Charon · Ocean Surf Waves'}
+                  <span className="truncate">{statusLabel || 'Charon · Ocean Surf Waves'}</span>
                 </span>
               </div>
             </div>
 
             {/* Button 2 Interactive Slide-to-Explore Track (Locked until Charon completes 1 playback) */}
             <div
-              className={`w-full max-w-sm pt-2 transition-opacity duration-300 ${
+              className={`w-full max-w-sm px-2 pt-1 touch-none transition-opacity duration-300 ${
                 hasPlayedCharonOnce ? 'opacity-100' : 'opacity-45 cursor-not-allowed'
               }`}
             >
               <GlassSlideToConfirm
                 size="lg"
+                threshold={0.8}
                 disabled={!hasPlayedCharonOnce}
                 fillClassName="bg-white text-black"
                 pendingLabel="Entering Studio"
@@ -548,7 +559,7 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
               >
                 {hasPlayedCharonOnce
                   ? 'Slide to explore VocalWave'
-                  : 'Listen to Charon voice to unlock...'}
+                  : 'Listen to Charon to unlock'}
               </GlassSlideToConfirm>
             </div>
           </div>
@@ -556,7 +567,10 @@ export function WelcomeOnboarding({ initialState, onComplete }: WelcomeOnboardin
       </div>
 
       {/* Subtle clean step indicator dots only */}
-      <div className="flex items-center justify-center gap-2 pb-8" aria-hidden="true">
+      <div
+        className="shrink-0 flex items-center justify-center gap-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        aria-hidden="true"
+      >
         {[1, 2, 3].map((n) => (
           <span
             key={n}

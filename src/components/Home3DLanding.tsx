@@ -737,7 +737,7 @@ export function Home3DLanding({
           ref={(el) => {
             slideRefs.current[0] = el;
           }}
-          className="min-h-[82vh] flex items-center justify-start py-10"
+          className="min-h-[78dvh] flex items-center justify-start py-10"
         >
           <article
             style={getParallaxStyle(0)}

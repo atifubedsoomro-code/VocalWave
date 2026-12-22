@@ -1,3 +1,4 @@
+import { mixBackgroundSoundIntoClientBlob } from '../lib/clientAudioMixer';
 import type {
   BackgroundSound,
   DeliveryStyle,
@@ -5,11 +6,16 @@ import type {
   LanguageCode,
 } from '../types/briefing';
 
+export interface ProviderAudioResult {
+  blob: Blob;
+  bgMixed: boolean;
+}
+
 export interface TTSProvider {
   id: string;
   name: string;
   timeoutMs: number;
-  generate: (text: string, voiceId: string, signal: AbortSignal) => Promise<Blob>;
+  generate: (text: string, voiceId: string, signal: AbortSignal) => Promise<ProviderAudioResult>;
 }
 
 export interface RouterOptions {
@@ -192,6 +198,7 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
           stability,
           backgroundSound,
           backgroundVolume,
+          strictPrimary: true,
         }),
         signal,
       });
@@ -203,8 +210,9 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
       if (contentType.includes('text/html') || contentType.includes('application/json')) {
         throw new Error('Unexpected non-audio payload from Primary Engine.');
       }
+      const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
       const blob = await res.blob();
-      return normalizeAudioBlob(blob, 'audio/wav');
+      return { blob: normalizeAudioBlob(blob, 'audio/wav'), bgMixed };
     },
   };
 
@@ -213,7 +221,7 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
     name: 'Backup Engine A',
     timeoutMs: 20000,
     generate: async (text, voiceId, signal) => {
-      // First try server proxy Backup A (handles chunking + ffmpeg WAV + ambience mixing)
+      // First try server proxy Backup A (Express WAV+mix or Vercel multi-chunk MP3)
       try {
         const proxyRes = await fetch('/api/tts/backup-a', {
           method: 'POST',
@@ -228,14 +236,19 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
           signal,
         });
         const ct = proxyRes.headers.get('content-type') || '';
-        if (proxyRes.ok && !ct.includes('text/html')) {
-          return normalizeAudioBlob(await proxyRes.blob(), 'audio/wav');
+        if (proxyRes.ok && !ct.includes('text/html') && !ct.includes('application/json')) {
+          const bgMixed = proxyRes.headers.get('x-vocalwave-bgmixed') === '1';
+          const fallbackMime = ct.includes('mpeg') ? 'audio/mpeg' : 'audio/wav';
+          return {
+            blob: normalizeAudioBlob(await proxyRes.blob(), fallbackMime),
+            bgMixed,
+          };
         }
       } catch (err) {
         if (signal.aborted) throw err;
       }
 
-      // Direct public endpoint fallback when running on static hosting without /api/tts/backup-a
+      // Direct public endpoint fallback when running on pure static hosting without /api/tts/backup-a
       const directVoice = WEILNET_DIRECT_VOICES[voiceId] || 'en_us_001';
       const directRes = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
         method: 'POST',
@@ -256,7 +269,10 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
       const bin = atob(payload.data);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return normalizeAudioBlob(new Blob([bytes], { type: 'audio/mpeg' }), 'audio/mpeg');
+      return {
+        blob: normalizeAudioBlob(new Blob([bytes], { type: 'audio/mpeg' }), 'audio/mpeg'),
+        bgMixed: false,
+      };
     },
   };
 
@@ -278,10 +294,15 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
         signal,
       });
       const ct = res.headers.get('content-type') || '';
-      if (!res.ok || ct.includes('text/html')) {
+      if (!res.ok || ct.includes('text/html') || ct.includes('application/json')) {
         throw new Error(`Backup B HTTP ${res.status}`);
       }
-      return normalizeAudioBlob(await res.blob(), 'audio/wav');
+      const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
+      const fallbackMime = ct.includes('mpeg') ? 'audio/mpeg' : 'audio/wav';
+      return {
+        blob: normalizeAudioBlob(await res.blob(), fallbackMime),
+        bgMixed,
+      };
     },
   };
 
@@ -323,16 +344,26 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
       const mergedSignal = combineSignals([masterController.signal, attemptController.signal]);
 
       try {
-        const blob = await provider.generate(options.text, options.voiceId, mergedSignal);
+        const result = await provider.generate(options.text, options.voiceId, mergedSignal);
         clearTimeout(attemptTimer);
 
-        if (blob && blob.size > 0) {
+        if (result?.blob && result.blob.size > 0) {
+          let finalBlob = result.blob;
+          if (options.backgroundSound && options.backgroundSound !== 'none' && !result.bgMixed) {
+            options.onStatusUpdate?.('Mixing studio background soundscape...', provider.name);
+            finalBlob = await mixBackgroundSoundIntoClientBlob(
+              result.blob,
+              options.backgroundSound,
+              options.backgroundVolume ?? 18
+            );
+          }
+
           options.onStatusUpdate?.('Mastering audio output...', provider.name);
-          const durationSec = await measureBlobDurationSec(blob);
-          const audioUrl = registerManagedAudioUrl(blob);
+          const durationSec = await measureBlobDurationSec(finalBlob);
+          const audioUrl = registerManagedAudioUrl(finalBlob);
           return {
             audioUrl,
-            blob,
+            blob: finalBlob,
             providerUsed: provider.name,
             usedBrowserFallback: false,
             durationSec,

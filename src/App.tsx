@@ -697,7 +697,7 @@ export default function App() {
   const isHome3D = activeView === 'home';
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden flex items-stretch bg-[#070709] text-white">
+    <div className="fixed inset-0 h-dvh w-full overflow-hidden flex items-stretch bg-[#070709] text-white">
       <GlassStyles />
       <GlassToaster />
 

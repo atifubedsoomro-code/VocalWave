@@ -668,6 +668,7 @@ async function startServer() {
       const wavBuffer = Buffer.from(finalBase64, 'base64');
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
+      res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
       res.status(200).send(wavBuffer);
     } catch (err) {
       const formatted = formatGeminiError(err);
@@ -695,6 +696,7 @@ async function startServer() {
 
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
+      res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
       res.status(200).send(Buffer.from(wavBase64, 'base64'));
     } catch (err) {
       res.status(503).json({ error: err instanceof Error ? err.message : 'Backup Engine A busy.' });
@@ -720,6 +722,7 @@ async function startServer() {
 
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('X-VocalWave-Provider', 'Backup Engine B');
+      res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
       res.status(200).send(Buffer.from(wavBase64, 'base64'));
     } catch (err) {
       res.status(503).json({ error: err instanceof Error ? err.message : 'Backup Engine B busy.' });
