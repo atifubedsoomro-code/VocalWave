@@ -23,6 +23,7 @@ import {
 } from '../lib/exportUtils';
 import { exportVideoToMp4 } from '../lib/mp4Exporter';
 import { formatDuration, getTrackAudioBlob } from '../lib/offlineDb';
+import { LoadingWave, LoadingWaveInline } from './LoadingWave';
 import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
 import type {
   BriefingTrack,
@@ -930,15 +931,22 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   className="cadence-scroll w-full rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
                 />
 
-                {voStatus && <p className="text-xs text-[#a1a1aa]">{voStatus}</p>}
+                {voGenerating ? (
+                  <div className="rounded-xl border border-white/12 bg-white/[0.03] px-3 py-2.5">
+                    <LoadingWave size="sm" label={voStatus || 'Synthesizing voiceover...'} />
+                  </div>
+                ) : (
+                  voStatus && <p className="text-xs text-[#a1a1aa]">{voStatus}</p>
+                )}
 
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={voGenerating}
                     onClick={handleGenerateVoiceover}
-                    className="flex-1 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 transition-colors whitespace-nowrap"
                   >
+                    {voGenerating && <LoadingWaveInline tone="dark" />}
                     {voGenerating ? 'Synthesizing...' : 'Generate & Sync'}
                   </button>
                   <button

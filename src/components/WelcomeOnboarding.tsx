@@ -18,6 +18,7 @@ import type {
   LanguageCode,
   OnboardingState,
 } from '../types/briefing';
+import { LoadingWaveInline } from './LoadingWave';
 import { SplitActionButton } from './StudioButtons';
 import { VocalWaveLogo } from './VocalWaveLogo';
 import { GlassSlideToConfirm } from './liquid-glass/glass-slide-to-confirm';
@@ -965,10 +966,18 @@ export function WelcomeOnboarding({
                   type="button"
                   onClick={handleTogglePlay}
                   disabled={isSynthesizing && !welcomeReady}
-                  aria-label={isPlayingWelcome ? 'Pause welcome audio' : 'Play welcome audio'}
-                  className="shrink-0 flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40"
+                  aria-label={
+                    isSynthesizing && !welcomeReady
+                      ? 'Synthesizing welcome audio'
+                      : isPlayingWelcome
+                        ? 'Pause welcome audio'
+                        : 'Play welcome audio'
+                  }
+                  className="shrink-0 flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-75"
                 >
-                  {isPlayingWelcome ? (
+                  {isSynthesizing && !welcomeReady ? (
+                    <LoadingWaveInline tone="dark" />
+                  ) : isPlayingWelcome ? (
                     <Pause className="size-4 fill-current" />
                   ) : (
                     <Play className="size-4 fill-current ml-0.5" />

@@ -5,7 +5,6 @@ import {
   Copy,
   FileAudio,
   GripVertical,
-  Loader2,
   Pause,
   Play,
   Subtitles,
@@ -14,6 +13,7 @@ import {
 import { exportTrackAudio, exportTrackSrt, exportTrackVtt } from '../lib/exportUtils';
 import { formatDuration } from '../lib/offlineDb';
 import type { BriefingTrack } from '../types/briefing';
+import { LoadingWave, LoadingWaveInline } from './LoadingWave';
 import { SplitActionButton } from './StudioButtons';
 import { VocalWaveLogo } from './VocalWaveLogo';
 import { toast } from './liquid-glass/glass-toast';
@@ -279,9 +279,11 @@ export function GenerationSidebar({
             </div>
           )}
 
-          {/* Shimmer while generating without result yet */}
+          {/* Genuine acoustic loading wave while generating without result yet */}
           {isGenerating && !resultTrack && (
-            <div className="h-24 rounded-xl border border-white/12 bg-white/[0.04] vw-shimmer" />
+            <div className="rounded-xl border border-white/12 bg-white/[0.03] px-4 py-5">
+              <LoadingWave size="md" label="Shaping vocal acoustics..." />
+            </div>
           )}
 
           {/* 3. Minimal Audio Result Card */}
@@ -380,7 +382,7 @@ export function GenerationSidebar({
                     className="flex h-8 px-2 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
                   >
                     {exportingExt === 'mp3' ? (
-                      <Loader2 className="size-3.5 animate-spin" />
+                      <LoadingWaveInline tone="light" />
                     ) : (
                       <FileAudio className="size-3.5" />
                     )}
@@ -394,7 +396,7 @@ export function GenerationSidebar({
                     aria-label="Export WAV"
                     className="flex h-8 px-2 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
                   >
-                    {exportingExt === 'wav' ? <Loader2 className="size-3 animate-spin" /> : null}
+                    {exportingExt === 'wav' ? <LoadingWaveInline tone="light" /> : null}
                     WAV
                   </button>
                   <button

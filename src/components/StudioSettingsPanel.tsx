@@ -8,6 +8,7 @@ import {
   VOICE_CATALOG,
 } from '../data/presets';
 import { formatBytes, type PlayerLayout, type UserPrefs } from '../lib/offlineDb';
+import { LoadingWaveInline } from './LoadingWave';
 import type {
   BackgroundSound,
   DeliveryStyle,
@@ -24,6 +25,8 @@ interface StudioSettingsPanelProps {
   onboarding: OnboardingState;
   trackCount: number;
   totalOfflineBytes: number;
+  playerLayout?: PlayerLayout;
+  hasTrack?: boolean;
   onClose: () => void;
   onUpdatePrefs: (patch: Partial<UserPrefs>) => void;
   onUpdateOnboarding: (patch: Partial<OnboardingState>) => void;
@@ -51,6 +54,8 @@ export function StudioSettingsPanel({
   onboarding,
   trackCount,
   totalOfflineBytes,
+  playerLayout = 'center',
+  hasTrack = false,
   onClose,
   onUpdatePrefs,
   onUpdateOnboarding,
@@ -86,13 +91,20 @@ export function StudioSettingsPanel({
     }
   };
 
+  // Reserve room below Studio Settings so it never collides with the bottom/corner player
+  const bottomReserveClass = hasTrack
+    ? playerLayout === 'corner'
+      ? 'max-h-[calc(100dvh-14.5rem)]'
+      : 'max-h-[calc(100dvh-14rem)]'
+    : 'max-h-[calc(100dvh-9.5rem)]';
+
   return (
     <div
       role="dialog"
       aria-label="Studio settings"
       className={`${
         overWebGL ? 'vw-glass-stage' : 'vw-glass'
-      } cadence-scroll absolute top-16 right-4 z-40 w-[min(92vw,340px)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl p-4 shadow-2xl space-y-4`}
+      } cadence-scroll absolute top-16 right-4 z-[45] w-[min(92vw,340px)] ${bottomReserveClass} overflow-y-auto rounded-2xl p-4 pt-0 shadow-2xl space-y-4`}
     >
       <input
         ref={fileInputRef}
@@ -102,7 +114,7 @@ export function StudioSettingsPanel({
         onChange={handleFileChange}
       />
 
-      <div className="flex items-center justify-between sticky top-0 bg-transparent pb-1">
+      <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between border-b border-white/10 bg-[#0d0d11]/90 px-4 py-3 backdrop-blur-md">
         <h2 className="text-xs font-mono uppercase tracking-wider text-white">
           Studio Settings
         </h2>
@@ -322,18 +334,18 @@ export function StudioSettingsPanel({
             type="button"
             disabled={exporting}
             onClick={handleExportClick}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-40"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-60"
           >
-            <Download className="size-3" />
+            {exporting ? <LoadingWaveInline tone="light" /> : <Download className="size-3" />}
             {exporting ? 'Exporting...' : 'Export Backup'}
           </button>
           <button
             type="button"
             disabled={importing}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-40"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-60"
           >
-            <Upload className="size-3" />
+            {importing ? <LoadingWaveInline tone="light" /> : <Upload className="size-3" />}
             {importing ? 'Importing...' : 'Import Backup'}
           </button>
         </div>

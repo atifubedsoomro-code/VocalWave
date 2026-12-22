@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Menu, PanelRightClose, PanelRightOpen, Settings, X } from 'lucide-react';
+import { Menu, PanelRightClose, PanelRightOpen, Settings, X } from 'lucide-react';
 import { FloatingPlayer } from './components/FloatingPlayer';
 import {
   DevCreditsPage,
@@ -10,6 +10,8 @@ import {
 import { GenerationSidebar, type GenerationStepLog } from './components/GenerationSidebar';
 import { Home3DLanding } from './components/Home3DLanding';
 import { LibraryView } from './components/LibraryView';
+import { NotFoundPage } from './components/NotFoundPage';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { VideoVoiceoverStudio } from './components/VideoVoiceoverStudio';
 import { VocalWaveLogo } from './components/VocalWaveLogo';
 import { VoiceStudioView, type StudioGeneratePayload } from './components/VoiceStudioView';
@@ -60,7 +62,8 @@ type AppView =
   | 'policy'
   | 'support'
   | 'documentation'
-  | 'dev';
+  | 'dev'
+  | 'not-found';
 
 const ROUTE_PATHS: Record<AppView, string> = {
   home: '/',
@@ -72,6 +75,7 @@ const ROUTE_PATHS: Record<AppView, string> = {
   support: '/support',
   documentation: '/documentation',
   dev: '/dev',
+  'not-found': '/404',
 };
 
 const ROUTE_SEO: Record<AppView, { title: string; description: string }> = {
@@ -120,10 +124,15 @@ const ROUTE_SEO: Record<AppView, { title: string; description: string }> = {
     description:
       'Meet Team Terminators in Pakistan, led by Atif Ubed, engineering VocalWave AI Voice & Video Studio.',
   },
+  'not-found': {
+    title: '404 — Page Not Found | VocalWave',
+    description: 'The requested VocalWave page could not be found.',
+  },
 };
 
 function resolveViewFromPath(pathname: string): AppView {
   const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/') return 'home';
   if (clean === '/studio' || clean === '/create') return 'studio';
   if (clean === '/voiceovers') return 'voiceovers';
   if (clean === '/library' || clean === '/playlist' || clean === '/offline') return 'library';
@@ -132,7 +141,7 @@ function resolveViewFromPath(pathname: string): AppView {
   if (clean === '/support') return 'support';
   if (clean === '/documentation' || clean === '/docs') return 'documentation';
   if (clean === '/dev') return 'dev';
-  return 'home';
+  return 'not-found';
 }
 
 const PRIMARY_TABS: { id: AppView; label: string; path: string }[] = [
@@ -146,11 +155,15 @@ const PRIMARY_TABS: { id: AppView; label: string; path: string }[] = [
 export default function App() {
   const initialPrefs = useMemo(() => loadPrefs(), []);
 
+  const [missingPath, setMissingPath] = useState<string>(() => window.location.pathname);
+
   const [activeView, setActiveView] = useState<AppView>(() => {
     const view = resolveViewFromPath(window.location.pathname);
-    const targetPath = ROUTE_PATHS[view];
-    if (window.location.pathname !== targetPath) {
-      window.history.replaceState({ view }, '', targetPath);
+    if (view !== 'not-found') {
+      const targetPath = ROUTE_PATHS[view];
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState({ view }, '', targetPath);
+      }
     }
     return view;
   });
@@ -406,7 +419,12 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      setActiveView(resolveViewFromPath(window.location.pathname));
+      const nextPath = window.location.pathname;
+      const nextView = resolveViewFromPath(nextPath);
+      if (nextView === 'not-found') {
+        setMissingPath(nextPath);
+      }
+      setActiveView(nextView);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -416,7 +434,10 @@ export default function App() {
   useEffect(() => {
     const meta = ROUTE_SEO[activeView];
     document.title = meta.title;
-    const canonicalUrl = `${window.location.origin}${ROUTE_PATHS[activeView]}`;
+    const canonicalUrl =
+      activeView === 'not-found'
+        ? `${window.location.origin}${missingPath || window.location.pathname}`
+        : `${window.location.origin}${ROUTE_PATHS[activeView]}`;
 
     const setMetaTag = (attr: 'name' | 'property', key: string, value: string) => {
       let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
@@ -434,6 +455,7 @@ export default function App() {
     setMetaTag('property', 'og:url', canonicalUrl);
     setMetaTag('name', 'twitter:title', meta.title);
     setMetaTag('name', 'twitter:description', meta.description);
+    setMetaTag('name', 'robots', activeView === 'not-found' ? 'noindex, nofollow' : 'index, follow');
 
     let canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonicalEl) {
@@ -442,7 +464,7 @@ export default function App() {
       document.head.appendChild(canonicalEl);
     }
     canonicalEl.href = canonicalUrl;
-  }, [activeView]);
+  }, [activeView, missingPath]);
 
   const handlePlayDemoVoice = useCallback(
     async (voiceId: GeminiVoice, demoUrl: string) => {
@@ -892,24 +914,8 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right: SidePanel Toggle + Documentation Link + Settings + Menu */}
+          {/* Right: SidePanel Toggle + Settings + Menu */}
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href="/documentation"
-              onClick={(e) => {
-                e.preventDefault();
-                handleNavigate('documentation');
-              }}
-              className={`vw-btn-sheen hidden @[520px]:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                activeView === 'documentation'
-                  ? 'border-white bg-white text-black'
-                  : 'border-white/15 bg-white/[0.05] text-[#a1a1aa] hover:text-white'
-              }`}
-            >
-              <BookOpen className="size-3.5" />
-              Docs
-            </a>
-
             <button
               type="button"
               onClick={() => setSidebarOpen((prev) => !prev)}
@@ -927,6 +933,8 @@ export default function App() {
                 <PanelRightOpen className="size-4" />
               )}
             </button>
+
+            <PWAInstallButton />
 
             <button
               type="button"
@@ -973,20 +981,6 @@ export default function App() {
                 {tab.label}
               </a>
             ))}
-            <a
-              href="/documentation"
-              onClick={(e) => {
-                e.preventDefault();
-                handleNavigate('documentation');
-              }}
-              className={`vw-wave-btn rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
-                activeView === 'documentation'
-                  ? 'bg-white text-black'
-                  : 'text-[#a1a1aa] hover:text-white'
-              }`}
-            >
-              Documentation
-            </a>
           </div>
         )}
       </header>
@@ -999,6 +993,8 @@ export default function App() {
         onboarding={onboarding}
         trackCount={tracks.length}
         totalOfflineBytes={totalOfflineBytes}
+        playerLayout={prefs.playerLayout || 'center'}
+        hasTrack={Boolean(currentTrack)}
         onClose={() => setSettingsOpen(false)}
         onUpdatePrefs={handleUpdatePrefs}
         onUpdateOnboarding={handleUpdateOnboarding}
@@ -1097,6 +1093,13 @@ export default function App() {
         )}
         {activeView === 'documentation' && <DocumentationPage />}
         {activeView === 'dev' && <DevCreditsPage />}
+        {activeView === 'not-found' && (
+          <NotFoundPage
+            path={missingPath}
+            onGoHome={() => handleNavigate('home')}
+            onOpenStudio={() => handleNavigate('studio')}
+          />
+        )}
       </main>
 
       {/* Clean Footer Bar with bottom clearance for FloatingPlayer */}

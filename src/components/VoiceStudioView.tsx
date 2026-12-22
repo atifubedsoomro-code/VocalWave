@@ -5,7 +5,6 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
-  Loader2,
   Mic,
   Pause,
   Play,
@@ -42,6 +41,7 @@ import type {
   LanguageCode,
   PurposePresetId,
 } from '../types/briefing';
+import { LoadingWaveInline } from './LoadingWave';
 import { SplitActionButton } from './StudioButtons';
 import { toast } from './liquid-glass/glass-toast';
 
@@ -719,7 +719,7 @@ export function VoiceStudioView({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition-colors"
                   >
                     {polishing ? (
-                      <Loader2 className="size-3 animate-spin" />
+                      <LoadingWaveInline tone="dark" />
                     ) : (
                       <Wand2 className="size-3" />
                     )}
@@ -1435,7 +1435,7 @@ export function VoiceStudioView({
                   disabled={!hasValidContent || isGenerating}
                   onClick={handleSubmit}
                   label={isGenerating ? 'Generating...' : 'Generate Voice'}
-                  icon={<Sparkles className="size-4" />}
+                  icon={isGenerating ? <LoadingWaveInline tone="dark" /> : <Sparkles className="size-4" />}
                 />
               )}
             </div>
