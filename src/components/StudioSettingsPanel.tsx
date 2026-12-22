@@ -1,0 +1,337 @@
+import { useRef, useState, type ChangeEvent } from 'react';
+import { Download, RotateCcw, Trash2, Upload, User, X } from 'lucide-react';
+import {
+  BACKGROUND_SOUND_OPTIONS,
+  DELIVERY_STYLE_OPTIONS,
+  EMOTION_OPTIONS,
+  LANGUAGE_OPTIONS,
+  VOICE_CATALOG,
+} from '../data/presets';
+import { formatBytes, type UserPrefs } from '../lib/offlineDb';
+import type {
+  BackgroundSound,
+  DeliveryStyle,
+  EmotionTag,
+  GeminiVoice,
+  LanguageCode,
+  OnboardingState,
+} from '../types/briefing';
+
+interface StudioSettingsPanelProps {
+  open: boolean;
+  overWebGL?: boolean;
+  prefs: UserPrefs;
+  onboarding: OnboardingState;
+  trackCount: number;
+  totalOfflineBytes: number;
+  onClose: () => void;
+  onUpdatePrefs: (patch: Partial<UserPrefs>) => void;
+  onUpdateOnboarding: (patch: Partial<OnboardingState>) => void;
+  onReplayWelcome: () => void;
+  onExportBackup: () => Promise<void>;
+  onImportBackup: (file: File) => Promise<void>;
+  onClearAllTracks: () => void;
+}
+
+const REFERRAL_SOURCES = [
+  'YouTube',
+  'Instagram',
+  'TikTok',
+  'LinkedIn',
+  'X (Twitter)',
+  'Google Search',
+  'Friend / Word of Mouth',
+  'Other',
+];
+
+export function StudioSettingsPanel({
+  open,
+  overWebGL,
+  prefs,
+  onboarding,
+  trackCount,
+  totalOfflineBytes,
+  onClose,
+  onUpdatePrefs,
+  onUpdateOnboarding,
+  onReplayWelcome,
+  onExportBackup,
+  onImportBackup,
+  onClearAllTracks,
+}: StudioSettingsPanelProps) {
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  if (!open) return null;
+
+  const handleExportClick = async () => {
+    setExporting(true);
+    try {
+      await onExportBackup();
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    try {
+      await onImportBackup(file);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Studio settings"
+      className={`${
+        overWebGL ? 'vw-glass-stage' : 'vw-glass'
+      } cadence-scroll absolute top-16 right-4 z-40 w-[min(92vw,340px)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl p-4 shadow-2xl space-y-4`}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={handleFileChange}
+      />
+
+      <div className="flex items-center justify-between sticky top-0 bg-transparent pb-1">
+        <h2 className="text-xs font-mono uppercase tracking-wider text-white">
+          Studio Settings
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close settings"
+          className="flex size-7 items-center justify-center rounded-lg border border-white/10 text-[#a1a1aa] hover:text-white hover:border-white/30"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+
+      {/* Personal Profile (100% Local-First) */}
+      <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-white">
+          <User className="size-3.5" />
+          <span>Personal Profile</span>
+        </div>
+
+        <label className="block text-[11px] space-y-1">
+          <span className="text-[#a1a1aa]">Display Name</span>
+          <input
+            type="text"
+            value={onboarding.userName || ''}
+            onChange={(e) => onUpdateOnboarding({ userName: e.target.value })}
+            placeholder="Your name"
+            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+          />
+        </label>
+
+        <label className="block text-[11px] space-y-1">
+          <span className="text-[#a1a1aa]">Heard About VocalWave On</span>
+          <select
+            value={onboarding.referralSource || 'YouTube'}
+            onChange={(e) => onUpdateOnboarding({ referralSource: e.target.value })}
+            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
+          >
+            {REFERRAL_SOURCES.map((src) => (
+              <option key={src} value={src}>
+                {src}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {/* Personalized Studio Defaults */}
+      <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-2.5">
+        <p className="text-[11px] font-medium text-white">Default Studio Preferences</p>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[11px] space-y-1">
+            <span className="text-[#a1a1aa]">Default Voice</span>
+            <select
+              value={prefs.voice}
+              onChange={(e) => onUpdatePrefs({ voice: e.target.value as GeminiVoice })}
+              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              {VOICE_CATALOG.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block text-[11px] space-y-1">
+            <span className="text-[#a1a1aa]">Co-Host Voice</span>
+            <select
+              value={prefs.secondaryVoice}
+              onChange={(e) => onUpdatePrefs({ secondaryVoice: e.target.value as GeminiVoice })}
+              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              {VOICE_CATALOG.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block text-[11px] space-y-1">
+            <span className="text-[#a1a1aa]">Language</span>
+            <select
+              value={prefs.language}
+              onChange={(e) => onUpdatePrefs({ language: e.target.value as LanguageCode })}
+              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              {LANGUAGE_OPTIONS.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block text-[11px] space-y-1">
+            <span className="text-[#a1a1aa]">Emotion</span>
+            <select
+              value={prefs.emotion}
+              onChange={(e) => onUpdatePrefs({ emotion: e.target.value as EmotionTag })}
+              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              {EMOTION_OPTIONS.map((em) => (
+                <option key={em.value} value={em.value}>
+                  {em.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <label className="block text-[11px] space-y-1">
+          <span className="text-[#a1a1aa]">Delivery Style</span>
+          <select
+            value={prefs.deliveryStyle}
+            onChange={(e) => onUpdatePrefs({ deliveryStyle: e.target.value as DeliveryStyle })}
+            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] text-white outline-none"
+          >
+            {DELIVERY_STYLE_OPTIONS.map((ds) => (
+              <option key={ds.value} value={ds.value}>
+                {ds.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="block text-[11px] space-y-1">
+          <span className="text-[#a1a1aa]">Default Background Sound</span>
+          <select
+            value={prefs.backgroundSound}
+            onChange={(e) => onUpdatePrefs({ backgroundSound: e.target.value as BackgroundSound })}
+            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] text-white outline-none"
+          >
+            {BACKGROUND_SOUND_OPTIONS.map((bg) => (
+              <option key={bg.value} value={bg.value}>
+                {bg.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#a1a1aa]">Default Stability</span>
+            <span className="font-mono text-white">{prefs.stability}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={prefs.stability}
+            onChange={(e) => onUpdatePrefs({ stability: Number(e.target.value) })}
+            className="w-full accent-white h-1.5"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#a1a1aa]">Default Playback Speed</span>
+            <span className="font-mono text-white">{prefs.speed.toFixed(2)}x</span>
+          </div>
+          <input
+            type="range"
+            min={0.75}
+            max={2}
+            step={0.05}
+            value={prefs.speed}
+            onChange={(e) => onUpdatePrefs({ speed: Number(e.target.value) })}
+            aria-label="Default playback speed"
+            className="w-full accent-white h-1.5"
+          />
+        </div>
+      </div>
+
+      {/* Local Library Storage & JSON Backup/Restore */}
+      <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[#a1a1aa]">Local Storage</span>
+          <span className="font-mono text-white">{formatBytes(totalOfflineBytes)}</span>
+        </div>
+        <p className="text-[11px] text-zinc-500">
+          {trackCount} clip{trackCount === 1 ? '' : 's'} saved privately on this device. Export a
+          JSON backup to move settings &amp; clips between devices.
+        </p>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={handleExportClick}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-40"
+          >
+            <Download className="size-3" />
+            {exporting ? 'Exporting...' : 'Export Backup'}
+          </button>
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-40"
+          >
+            <Upload className="size-3" />
+            {importing ? 'Importing...' : 'Import Backup'}
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <button
+          type="button"
+          onClick={onReplayWelcome}
+          className="vw-btn-sheen inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] py-2 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
+        >
+          <RotateCcw className="size-3.5" />
+          Replay Welcome Setup
+        </button>
+
+        {trackCount > 0 && (
+          <button
+            type="button"
+            onClick={onClearAllTracks}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#27272a] py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300 transition-colors"
+          >
+            <Trash2 className="size-3.5" />
+            Clear Local Audio Cache
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

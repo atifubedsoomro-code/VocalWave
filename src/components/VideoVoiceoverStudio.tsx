@@ -16,11 +16,12 @@ import {
 } from 'lucide-react';
 import { CAPTION_STYLE_OPTIONS, VOICE_CATALOG } from '../data/presets';
 import {
-  buildCaptionBlocksFromText,
+  buildWaveformSyncedCaptions,
   exportCaptionsSrt,
   exportCaptionsVtt,
   triggerBlobDownload,
 } from '../lib/exportUtils';
+import { exportVideoToMp4 } from '../lib/mp4Exporter';
 import { formatDuration, getTrackAudioBlob } from '../lib/offlineDb';
 import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
 import type {
@@ -64,6 +65,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
   );
   const [voVoice, setVoVoice] = useState<GeminiVoice>('Kore');
   const [voAudioUrl, setVoAudioUrl] = useState<string | null>(null);
+  const [voBlob, setVoBlob] = useState<Blob | null>(null);
   const [voLabel, setVoLabel] = useState<string>('');
   const [voGenerating, setVoGenerating] = useState(false);
   const [voStatus, setVoStatus] = useState<string>('');
@@ -71,7 +73,8 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
   // Captions state
   const [captions, setCaptions] = useState<CaptionBlock[]>([]);
   const [captionStyle, setCaptionStyle] = useState<CaptionStylePreset>('clean');
-  const [exportingWebm, setExportingWebm] = useState(false);
+  const [exportingVideo, setExportingVideo] = useState(false);
+  const [exportProgressLabel, setExportProgressLabel] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const voAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -251,9 +254,21 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
 
       if (voAudioUrl) revokeManagedAudioUrl(voAudioUrl);
       setVoAudioUrl(result.audioUrl);
+      setVoBlob(result.blob);
       setVoLabel(`${voVoice} · ${result.providerUsed}`);
-      setCaptions(buildCaptionBlocksFromText(voScript, result.durationSec || videoDuration || 10));
-      toast.success('Voiceover synced to timeline');
+      const synced = await buildWaveformSyncedCaptions(
+        voScript,
+        result.blob,
+        result.durationSec || videoDuration || 10
+      );
+      setCaptions(
+        synced.map((b) => ({
+          ...b,
+          startSec: Math.round((b.startSec + trimStart) * 100) / 100,
+          endSec: Math.round((b.endSec + trimStart) * 100) / 100,
+        }))
+      );
+      toast.success('Voiceover & waveform captions synced');
     } catch {
       toast.error('Could not synthesize voiceover');
     } finally {
@@ -272,38 +287,82 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
     if (voAudioUrl) revokeManagedAudioUrl(voAudioUrl);
     const url = URL.createObjectURL(blob);
     setVoAudioUrl(url);
+    setVoBlob(blob);
     setVoLabel(track.title);
     setVoScript(track.scriptText);
-    setCaptions(buildCaptionBlocksFromText(track.scriptText, track.durationSec || videoDuration || 10));
-    toast.success(`Attached "${track.title}"`);
+    const synced = await buildWaveformSyncedCaptions(
+      track.scriptText,
+      blob,
+      track.durationSec || videoDuration || 10
+    );
+    setCaptions(
+      synced.map((b) => ({
+        ...b,
+        startSec: Math.round((b.startSec + trimStart) * 100) / 100,
+        endSec: Math.round((b.endSec + trimStart) * 100) / 100,
+      }))
+    );
+    toast.success(`Attached "${track.title}" with synced captions`);
   };
 
-  const handleAutoGenerateCaptions = () => {
+  const handleAutoGenerateCaptions = async () => {
     const dur = Math.max(2, (trimEnd > 0 ? trimEnd - trimStart : videoDuration) || 12);
-    const blocks = buildCaptionBlocksFromText(voScript, dur);
+    const blocks = await buildWaveformSyncedCaptions(voScript, voBlob, dur);
     setCaptions(
       blocks.map((b) => ({
         ...b,
-        startSec: Math.round((b.startSec + trimStart) * 10) / 10,
-        endSec: Math.round((b.endSec + trimStart) * 10) / 10,
+        startSec: Math.round((b.startSec + trimStart) * 100) / 100,
+        endSec: Math.round((b.endSec + trimStart) * 100) / 100,
       }))
     );
     setActiveTool('captions');
-    toast.success(`Generated ${blocks.length} caption blocks`);
+    toast.success(
+      voBlob
+        ? `Generated ${blocks.length} waveform-synced captions`
+        : `Generated ${blocks.length} caption blocks`
+    );
   };
 
-  const handleExportRenderedWebM = async () => {
+  const handleExportRenderedVideo = async () => {
     const vid = videoRef.current;
     if (!vid || !videoUrl) return;
-    if (typeof MediaRecorder === 'undefined') {
-      toast.error('WebM capture unsupported in this browser');
-      return;
-    }
 
-    setExportingWebm(true);
-    toast('Recording timeline preview with burned-in captions...');
+    setExportingVideo(true);
+    setExportProgressLabel('Preparing MP4 encoder...');
+
+    const baseName = (videoFile?.name || 'video').replace(/\.[^.]+$/, '');
 
     try {
+      // 1. Prefer WebCodecs H.264/AAC MP4 (drops directly into CapCut, Premiere, Reels & Shorts)
+      const mp4Blob = await exportVideoToMp4({
+        videoEl: vid,
+        videoFile,
+        voiceoverBlob: voBlob,
+        muteOriginalAudio,
+        videoVolume,
+        voiceoverVolume,
+        trimStart,
+        trimEnd: trimEnd > 0 ? trimEnd : videoDuration,
+        captions,
+        captionStyle,
+        onProgress: (_pct, label) => setExportProgressLabel(label),
+      });
+
+      if (mp4Blob && mp4Blob.size > 0) {
+        triggerBlobDownload(mp4Blob, `vocalwave-${baseName}.mp4`);
+        toast.success('Exported MP4 video', {
+          description: 'Ready for CapCut, Premiere, Reels, and Shorts.',
+        });
+        return;
+      }
+
+      // 2. Graceful fallback to WebM MediaRecorder if WebCodecs H.264 isn't supported
+      if (typeof MediaRecorder === 'undefined') {
+        toast.error('Video export unsupported in this browser — export SRT/VTT captions instead');
+        return;
+      }
+      setExportProgressLabel('Rendering WebM...');
+      toast('Browser lacks WebCodecs MP4 — falling back to WebM...');
       const canvas = document.createElement('canvas');
       canvas.width = vid.videoWidth || 1280;
       canvas.height = vid.videoHeight || 720;
@@ -393,12 +452,13 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
 
       await renderDone;
       const outBlob = new Blob(chunks, { type: 'video/webm' });
-      triggerBlobDownload(outBlob, `vocalwave-${(videoFile?.name || 'video').replace(/\.[^.]+$/, '')}.webm`);
+      triggerBlobDownload(outBlob, `vocalwave-${baseName}.webm`);
       toast.success('Exported WebM video');
     } catch {
-      toast.error('Unable to render WebM video in browser — export SRT/VTT captions instead');
+      toast.error('Unable to render video in browser — export SRT/VTT captions instead');
     } finally {
-      setExportingWebm(false);
+      setExportingVideo(false);
+      setExportProgressLabel('');
     }
   };
 
@@ -410,7 +470,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
             Video Voiceover &amp; Caption Studio
           </h1>
           <p className="text-xs sm:text-sm text-[#a1a1aa]">
-            Attach a local video, balance original audio, sync AI speech, and burn timed captions.
+            Attach a local video, sync AI speech with silence-detected captions, and export MP4.
           </p>
         </div>
 
@@ -436,12 +496,12 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
             </button>
             <button
               type="button"
-              disabled={exportingWebm}
-              onClick={handleExportRenderedWebM}
+              disabled={exportingVideo}
+              onClick={handleExportRenderedVideo}
               className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
             >
               <Film className="size-3.5" />
-              {exportingWebm ? 'Rendering WebM...' : 'Export WebM'}
+              {exportingVideo ? exportProgressLabel || 'Rendering MP4...' : 'Export MP4'}
             </button>
           </div>
         )}

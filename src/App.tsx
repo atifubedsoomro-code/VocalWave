@@ -15,16 +15,19 @@ import { VocalWaveLogo } from './components/VocalWaveLogo';
 import { VoiceStudioView, type StudioGeneratePayload } from './components/VoiceStudioView';
 import { VoicesDirectoryView } from './components/VoicesDirectoryView';
 import { WelcomeOnboarding } from './components/WelcomeOnboarding';
+import { StudioSettingsPanel } from './components/StudioSettingsPanel';
 import { GlassStyles } from './components/liquid-glass/glass-layer';
 import { GlassToaster, toast } from './components/liquid-glass/glass-toast';
 import { PURPOSE_PRESETS } from './data/presets';
+import { triggerBlobDownload } from './lib/exportUtils';
 import {
   deleteOfflinePlaylist,
   deleteTrackAudioIfUnused,
-  formatBytes,
+  exportLocalLibraryBackup,
   formatDuration,
   getTotalOfflineStorageBytes,
   getTrackAudioUrl,
+  importLocalLibraryBackup,
   listOfflinePlaylists,
   loadActiveQueue,
   loadOnboarding,
@@ -34,8 +37,10 @@ import {
   persistPrefs,
   saveOfflinePlaylist,
   saveTrackAudioBlob,
+  type UserPrefs,
 } from './lib/offlineDb';
 import {
+  generateDialogueWithRouter,
   generateSpeechWithRouter,
   revokeManagedAudioUrl,
 } from './services/ttsRouter';
@@ -166,6 +171,8 @@ export default function App() {
   const [playlists, setPlaylists] = useState<SavedOfflinePlaylist[]>([]);
   const [totalOfflineBytes, setTotalOfflineBytes] = useState(0);
 
+  const [prefs, setPrefs] = useState<UserPrefs>(() => initialPrefs);
+
   // Floating Audio Player State
   const [speed, setSpeed] = useState<number>(initialPrefs.speed || 1.0);
   const [volume, setVolume] = useState<number>(0.9);
@@ -251,8 +258,25 @@ export default function App() {
   }, [tracks]);
 
   useEffect(() => {
-    persistPrefs({ ...initialPrefs, speed });
-  }, [initialPrefs, speed]);
+    persistPrefs({ ...prefs, speed });
+  }, [prefs, speed]);
+
+  const handleUpdatePrefs = useCallback((patch: Partial<UserPrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      if (typeof patch.speed === 'number') setSpeed(patch.speed);
+      persistPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleUpdateOnboarding = useCallback((patch: Partial<OnboardingState>) => {
+    setOnboarding((prev) => {
+      const next = { ...prev, ...patch };
+      persistOnboarding(next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     speedRef.current = speed;
@@ -535,20 +559,35 @@ export default function App() {
     };
 
     try {
-      const result = await generateSpeechWithRouter({
-        text: payload.text,
-        voiceId: payload.voiceId,
-        language: payload.language,
-        deliveryStyle: payload.deliveryStyle,
-        emotion: payload.emotion,
-        stability: payload.stability,
-        speed: payload.speed,
-        pitch: payload.pitch,
-        backgroundSound: payload.backgroundSound,
-        backgroundVolume: payload.backgroundVolume,
-        globalTimeoutMs: 90000,
-        onStatusUpdate: (stepMessage) => pushStep(stepMessage),
-      });
+      const result =
+        payload.mode === 'dialogue' && payload.turns && payload.turns.length > 0
+          ? await generateDialogueWithRouter({
+              turns: payload.turns,
+              voiceId: payload.voiceId,
+              secondaryVoiceId: payload.secondaryVoiceId || (payload.voiceId === 'Puck' ? 'Kore' : 'Puck'),
+              language: payload.language,
+              deliveryStyle: payload.deliveryStyle,
+              emotion: payload.emotion,
+              speed: payload.speed,
+              pitch: payload.pitch,
+              backgroundSound: payload.backgroundSound,
+              backgroundVolume: payload.backgroundVolume,
+              onStatusUpdate: (stepMessage) => pushStep(stepMessage),
+            })
+          : await generateSpeechWithRouter({
+              text: payload.text,
+              voiceId: payload.voiceId,
+              language: payload.language,
+              deliveryStyle: payload.deliveryStyle,
+              emotion: payload.emotion,
+              stability: payload.stability,
+              speed: payload.speed,
+              pitch: payload.pitch,
+              backgroundSound: payload.backgroundSound,
+              backgroundVolume: payload.backgroundVolume,
+              globalTimeoutMs: 90000,
+              onStatusUpdate: (stepMessage) => pushStep(stepMessage),
+            });
 
       const id = `vw_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const presetCategory =
@@ -558,7 +597,6 @@ export default function App() {
         await saveTrackAudioBlob(id, result.blob);
       }
       if (result.audioUrl) {
-        // Released cleanly because playback reads from managed IndexedDB blob URL
         revokeManagedAudioUrl(result.audioUrl);
       }
 
@@ -568,12 +606,19 @@ export default function App() {
         summary: payload.text.slice(0, 140),
         keyTakeaways: [],
         scriptText: payload.text,
-        mode: 'verbatim',
+        turns: payload.turns,
+        mode: payload.mode === 'dialogue' ? 'dialogue' : 'verbatim',
         voice: payload.voiceId,
+        secondaryVoice: payload.mode === 'dialogue' ? payload.secondaryVoiceId : undefined,
         language: payload.language,
         category: presetCategory,
         emotion: payload.emotion,
+        deliveryStyle: payload.deliveryStyle,
         purpose: payload.purpose,
+        speed: payload.speed,
+        pitch: payload.pitch,
+        backgroundSound: payload.backgroundSound,
+        backgroundVolume: payload.backgroundVolume,
         providerUsed: result.providerUsed,
         usedBrowserFallback: result.usedBrowserFallback,
         mimeType: result.blob?.type || 'audio/mpeg',
@@ -692,6 +737,45 @@ export default function App() {
     await deleteOfflinePlaylist(playlistId, activeIds);
     await refreshLibraryMetrics();
     toast('Saved mix deleted');
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      const backup = await exportLocalLibraryBackup(tracks, { ...prefs, speed }, onboarding);
+      const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      triggerBlobDownload(blob, `vocalwave-backup-${dateStamp}.json`);
+      toast.success('Backup downloaded', {
+        description: `${backup.tracks.length} clips & studio preferences exported.`,
+      });
+    } catch {
+      toast.error('Could not create backup JSON');
+    }
+  };
+
+  const handleImportBackup = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const restored = await importLocalLibraryBackup(raw);
+      setTracks(restored.tracks);
+      if (restored.prefs) {
+        setPrefs(restored.prefs);
+        setSpeed(restored.prefs.speed || 1.0);
+      }
+      if (restored.onboarding) {
+        setOnboarding(restored.onboarding);
+      }
+      if (restored.tracks[0]) {
+        setCurrentTrackId(restored.tracks[0].id);
+        await loadTrackIntoPlayer(restored.tracks[0], false);
+      }
+      await refreshLibraryMetrics();
+      toast.success('Backup restored', {
+        description: `${restored.tracks.length} clips (${restored.importedAudioCount} audio files) imported.`,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Invalid backup file');
+    }
   };
 
   const isHome3D = activeView === 'home';
@@ -903,80 +987,28 @@ export default function App() {
         )}
       </header>
 
-      {/* Lightweight Studio Settings Popover (aligned cleanly inside locked workspace) */}
-      {settingsOpen && (
-        <div
-          role="dialog"
-          aria-label="Studio settings"
-          className={`${isHome3D ? 'vw-glass-stage' : 'vw-glass'} absolute top-16 right-4 z-40 w-72 rounded-2xl p-4 shadow-2xl space-y-4`}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-white">
-              Studio Settings
-            </h2>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(false)}
-              aria-label="Close settings"
-              className="text-[#a1a1aa] hover:text-white"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#a1a1aa]">Default Playback Speed</span>
-              <span className="font-mono text-white">{speed.toFixed(2)}x</span>
-            </div>
-            <input
-              type="range"
-              min={0.75}
-              max={2}
-              step={0.25}
-              value={speed}
-              onChange={(e) => setSpeed(Number(e.target.value))}
-              aria-label="Default playback speed"
-              className="w-full accent-white"
-            />
-          </div>
-
-          <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[#a1a1aa]">Local IndexedDB Cache</span>
-              <span className="font-mono text-white">{formatBytes(totalOfflineBytes)}</span>
-            </div>
-            <p className="text-[11px] text-zinc-500">
-              {tracks.length} clip{tracks.length === 1 ? '' : 's'} stored locally. Zero cloud sync
-              required.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen(false);
-              setOnboarding((prev) => ({ ...prev, completed: false }));
-            }}
-            className="vw-btn-sheen w-full rounded-lg border border-white/15 bg-white/[0.05] py-2 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
-          >
-            Replay Welcome Setup
-          </button>
-
-          {tracks.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                handleClearAllTracks();
-                setSettingsOpen(false);
-              }}
-              className="w-full rounded-lg border border-[#27272a] py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300 transition-colors"
-            >
-              Clear Local Audio Cache
-            </button>
-          )}
-        </div>
-      )}
+      {/* Personalized Local-First Studio Settings Panel */}
+      <StudioSettingsPanel
+        open={settingsOpen}
+        overWebGL={isHome3D}
+        prefs={{ ...prefs, speed }}
+        onboarding={onboarding}
+        trackCount={tracks.length}
+        totalOfflineBytes={totalOfflineBytes}
+        onClose={() => setSettingsOpen(false)}
+        onUpdatePrefs={handleUpdatePrefs}
+        onUpdateOnboarding={handleUpdateOnboarding}
+        onReplayWelcome={() => {
+          setSettingsOpen(false);
+          setOnboarding((prev) => ({ ...prev, completed: false }));
+        }}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
+        onClearAllTracks={() => {
+          handleClearAllTracks();
+          setSettingsOpen(false);
+        }}
+      />
 
       {/* Independently Scrollable Workspace Content Area */}
       <div
@@ -1010,6 +1042,7 @@ export default function App() {
         {activeView === 'studio' && (
           <VoiceStudioView
             initialVoiceId={selectedVoiceFromCatalog}
+            userPrefs={{ ...prefs, speed }}
             isGenerating={isGenerating}
             playingDemoVoiceId={playingDemoVoiceId}
             onPlayDemoVoice={handlePlayDemoVoice}

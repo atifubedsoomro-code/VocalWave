@@ -1,8 +1,11 @@
 import type {
+  BackgroundSound,
   BriefingCategory,
   BriefingMode,
   BriefingTrack,
   CookiePreferences,
+  DeliveryStyle,
+  EmotionTag,
   GeminiVoice,
   LanguageCode,
   OnboardingState,
@@ -24,22 +27,34 @@ const memoryBlobCache = new Map<string, Blob>();
 export interface UserPrefs {
   theme: 'dark';
   speed: number;
+  pitch: number;
+  stability: number;
   voice: GeminiVoice;
   secondaryVoice: GeminiVoice;
   mode: BriefingMode;
   language: LanguageCode;
   category: BriefingCategory;
+  deliveryStyle: DeliveryStyle;
+  emotion: EmotionTag;
+  backgroundSound: BackgroundSound;
+  backgroundVolume: number;
   targetMinutes: number;
 }
 
-const DEFAULT_PREFS: UserPrefs = {
+export const DEFAULT_PREFS: UserPrefs = {
   theme: 'dark',
   speed: 1.0,
+  pitch: 0,
+  stability: 60,
   voice: 'Kore',
   secondaryVoice: 'Puck',
   mode: 'briefing',
   language: 'en-US',
   category: 'YouTube',
+  deliveryStyle: 'storytelling',
+  emotion: 'energetic',
+  backgroundSound: 'none',
+  backgroundVolume: 18,
   targetMinutes: 1,
 };
 
@@ -352,6 +367,127 @@ export function persistOnboarding(state: OnboardingState): void {
   } catch {
     // ignore
   }
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+export interface LocalLibraryBackup {
+  version: 1;
+  exportedAt: number;
+  onboarding: OnboardingState;
+  prefs: UserPrefs;
+  tracks: BriefingTrack[];
+  playlists: SavedOfflinePlaylist[];
+  audioEntries: { id: string; mimeType: string; base64: string }[];
+}
+
+export async function exportLocalLibraryBackup(
+  tracks: BriefingTrack[],
+  prefs: UserPrefs,
+  onboarding: OnboardingState
+): Promise<LocalLibraryBackup> {
+  const playlists = await listOfflinePlaylists();
+  const seenIds = new Set<string>();
+  const audioEntries: { id: string; mimeType: string; base64: string }[] = [];
+
+  const allTracks = [...tracks, ...playlists.flatMap((p) => p.tracks)];
+  for (const track of allTracks) {
+    if (seenIds.has(track.id)) continue;
+    seenIds.add(track.id);
+    const blob = await getTrackAudioBlob(track.id);
+    if (blob && blob.size > 0) {
+      // Skip huge >15MB individual blobs to keep JSON import snappy
+      if (blob.size <= 15 * 1024 * 1024) {
+        const base64 = await blobToBase64(blob);
+        audioEntries.push({
+          id: track.id,
+          mimeType: blob.type || 'audio/wav',
+          base64,
+        });
+      }
+    }
+  }
+
+  return {
+    version: 1,
+    exportedAt: Date.now(),
+    onboarding,
+    prefs,
+    tracks,
+    playlists,
+    audioEntries,
+  };
+}
+
+export async function importLocalLibraryBackup(jsonText: string): Promise<{
+  onboarding?: OnboardingState;
+  prefs?: UserPrefs;
+  tracks: BriefingTrack[];
+  importedAudioCount: number;
+}> {
+  const parsed = JSON.parse(jsonText) as Partial<LocalLibraryBackup>;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tracks)) {
+    throw new Error('Invalid VocalWave backup JSON file.');
+  }
+
+  let importedAudioCount = 0;
+  if (Array.isArray(parsed.audioEntries)) {
+    for (const entry of parsed.audioEntries) {
+      if (entry?.id && entry?.base64) {
+        try {
+          const blob = base64ToWavBlob(entry.base64, entry.mimeType || 'audio/wav');
+          await saveTrackAudioBlob(entry.id, blob);
+          importedAudioCount++;
+        } catch {
+          // ignore malformed single audio entry
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(parsed.playlists) && parsed.playlists.length > 0) {
+    try {
+      const db = await openDatabase();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_PLAYLISTS, 'readwrite');
+        const store = tx.objectStore(STORE_PLAYLISTS);
+        for (const pl of parsed.playlists || []) {
+          if (pl?.id && Array.isArray(pl.tracks)) store.put(pl);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // ignore playlist restore error
+    }
+  }
+
+  const mergedPrefs = parsed.prefs ? { ...DEFAULT_PREFS, ...parsed.prefs } : undefined;
+  const mergedOnboarding = parsed.onboarding
+    ? { ...DEFAULT_ONBOARDING, ...parsed.onboarding }
+    : undefined;
+
+  if (mergedPrefs) persistPrefs(mergedPrefs);
+  if (mergedOnboarding) persistOnboarding(mergedOnboarding);
+  persistActiveQueue(parsed.tracks);
+
+  return {
+    onboarding: mergedOnboarding,
+    prefs: mergedPrefs,
+    tracks: parsed.tracks,
+    importedAudioCount,
+  };
 }
 
 export function formatDuration(seconds: number): string {

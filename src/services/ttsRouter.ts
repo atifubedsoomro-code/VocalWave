@@ -2,6 +2,7 @@ import { mixBackgroundSoundIntoClientBlob } from '../lib/clientAudioMixer';
 import type {
   BackgroundSound,
   DeliveryStyle,
+  DialogueTurn,
   EmotionTag,
   LanguageCode,
 } from '../types/briefing';
@@ -33,12 +34,27 @@ export interface RouterOptions {
   onStatusUpdate?: (stepMessage: string, providerName?: string) => void;
 }
 
+export interface DialogueRouterOptions {
+  turns: DialogueTurn[];
+  voiceId: string;
+  secondaryVoiceId: string;
+  language?: LanguageCode;
+  deliveryStyle?: DeliveryStyle;
+  emotion?: EmotionTag;
+  speed?: number;
+  pitch?: number;
+  backgroundSound?: BackgroundSound;
+  backgroundVolume?: number;
+  onStatusUpdate?: (stepMessage: string, providerName?: string) => void;
+}
+
 export interface RouterResult {
   audioUrl: string | null;
   blob: Blob | null;
   providerUsed: string;
   usedBrowserFallback: boolean;
   durationSec: number;
+  failureReason?: string;
 }
 
 const activeObjectUrls = new Set<string>();
@@ -100,7 +116,6 @@ export async function measureBlobDurationSec(blob: Blob): Promise<number> {
   try {
     const arr = await blob.slice(0, 64).arrayBuffer();
     const view = new DataView(arr);
-    // Fast RIFF/WAV duration header inspect
     if (
       arr.byteLength >= 44 &&
       view.getUint32(0, false) === 0x52494646 &&
@@ -135,6 +150,50 @@ export async function measureBlobDurationSec(blob: Blob): Promise<number> {
   });
 }
 
+function pickBestBrowserVoice(language: string): SpeechSynthesisVoice | null {
+  try {
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices || voices.length === 0) return null;
+    const langPrefix = language.split('-')[0].toLowerCase();
+    const preferredNames = [
+      'natural',
+      'neural',
+      'aria',
+      'jenny',
+      'samantha',
+      'daniel',
+      'serena',
+      'karen',
+      'google us english',
+      'google uk english',
+      'enhanced',
+      'premium',
+    ];
+
+    const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
+    const pool = matching.length > 0 ? matching : voices;
+
+    let best: SpeechSynthesisVoice | null = null;
+    let bestScore = -1;
+    for (const v of pool) {
+      let score = 0;
+      const lower = v.name.toLowerCase();
+      if (v.lang.toLowerCase() === language.toLowerCase()) score += 4;
+      for (const kw of preferredNames) {
+        if (lower.includes(kw)) score += 6;
+      }
+      if (!v.localService) score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
 function speakWithBrowserFallback(
   text: string,
   language = 'en-US',
@@ -152,8 +211,10 @@ function speakWithBrowserFallback(
       const spoken = formatTextWithPauses(text);
       const utterance = new SpeechSynthesisUtterance(spoken);
       utterance.lang = language;
+      const bestVoice = pickBestBrowserVoice(language);
+      if (bestVoice) utterance.voice = bestVoice;
       utterance.rate = Math.min(2, Math.max(0.5, speed));
-      utterance.pitch = Math.min(2, Math.max(0.5, 1 + pitch * 0.1));
+      utterance.pitch = Math.min(2, Math.max(0.5, 1 + pitch * 0.08));
       const estimatedDuration = Math.max(1.5, Math.round((spoken.split(/\s+/).length / 2.4) * 10) / 10);
       window.speechSynthesis.speak(utterance);
       resolve(estimatedDuration);
@@ -172,19 +233,19 @@ const WEILNET_DIRECT_VOICES: Record<string, string> = {
   Elena: 'es_002',
 };
 
-function createOrderedProviders(options: RouterOptions): TTSProvider[] {
+function createOrderedProviders(options: RouterOptions, onReason: (r: string) => void): TTSProvider[] {
   const cleanText = formatTextWithPauses(options.text);
   const language = options.language || 'en-US';
   const deliveryStyle = options.deliveryStyle || 'natural';
   const emotion = options.emotion || 'professional';
-  const stability = options.stability ?? 65;
+  const stability = options.stability ?? 60;
   const backgroundSound = options.backgroundSound || 'none';
   const backgroundVolume = options.backgroundVolume ?? 18;
 
   const primaryVoiceEngine: TTSProvider = {
     id: 'primary-voice-engine',
     name: 'Primary Voice Engine',
-    timeoutMs: 25000,
+    timeoutMs: 32000,
     generate: async (text, voiceId, signal) => {
       const res = await fetch('/api/tts', {
         method: 'POST',
@@ -204,10 +265,13 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
       });
 
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        const reason = res.headers.get('x-vocalwave-reason') || `http-${res.status}`;
+        onReason(reason);
+        throw new Error(`HTTP ${res.status} (${reason})`);
       }
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        onReason('invalid-response-type');
         throw new Error('Unexpected non-audio payload from Primary Engine.');
       }
       const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
@@ -219,9 +283,8 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
   const backupEngineA: TTSProvider = {
     id: 'backup-engine-a',
     name: 'Backup Engine A',
-    timeoutMs: 20000,
+    timeoutMs: 22000,
     generate: async (text, voiceId, signal) => {
-      // First try server proxy Backup A (Express WAV+mix or Vercel multi-chunk MP3)
       try {
         const proxyRes = await fetch('/api/tts/backup-a', {
           method: 'POST',
@@ -248,7 +311,6 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
         if (signal.aborted) throw err;
       }
 
-      // Direct public endpoint fallback when running on pure static hosting without /api/tts/backup-a
       const directVoice = WEILNET_DIRECT_VOICES[voiceId] || 'en_us_001';
       const directRes = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
         method: 'POST',
@@ -309,32 +371,29 @@ function createOrderedProviders(options: RouterOptions): TTSProvider[] {
   return [primaryVoiceEngine, backupEngineA, backupEngineB];
 }
 
-/**
- * Multi-Provider Free API Failover & Circuit-Breaker Router.
- * Enforces per-provider timeouts (20s-25s), a 90s global ceiling, blob normalization,
- * live UI status updates, and native browser speechSynthesis fallback.
- */
 export async function generateSpeechWithRouter(options: RouterOptions): Promise<RouterResult> {
   const globalTimeoutMs = Math.min(120000, Math.max(10000, options.globalTimeoutMs ?? 90000));
   const masterController = new AbortController();
   const masterTimer = setTimeout(() => masterController.abort(), globalTimeoutMs);
 
-  const providers = createOrderedProviders(options);
+  let lastReason = '';
+  const providers = createOrderedProviders(options, (r) => {
+    lastReason = r;
+  });
 
   try {
     options.onStatusUpdate?.('Analyzing script, pauses, and tone...');
 
     for (let i = 0; i < providers.length; i++) {
-      if (masterController.signal.aborted) {
-        break;
-      }
+      if (masterController.signal.aborted) break;
 
       const provider = providers[i];
       if (i === 0) {
         options.onStatusUpdate?.(`Connecting to ${provider.name}...`, provider.name);
       } else {
+        const suffix = i === 1 && lastReason ? ` (${lastReason})` : '';
         options.onStatusUpdate?.(
-          `${providers[i - 1].name} busy — switching to ${provider.name}...`,
+          `${providers[i - 1].name} busy${suffix} — switching to ${provider.name}...`,
           provider.name
         );
       }
@@ -367,16 +426,18 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
             providerUsed: provider.name,
             usedBrowserFallback: false,
             durationSec,
+            failureReason: lastReason || undefined,
           };
         }
       } catch {
         clearTimeout(attemptTimer);
-        // Circuit-break cleanly into the next provider
       }
     }
 
-    // Final In-Browser Fallback via native SpeechSynthesis
-    options.onStatusUpdate?.('Remote engines busy — playing via Browser Fallback...', 'Browser Speech');
+    options.onStatusUpdate?.(
+      'Remote engines busy — playing via Browser Fallback...',
+      'Browser Speech'
+    );
     const durationSec = await speakWithBrowserFallback(
       options.text,
       options.language,
@@ -390,8 +451,130 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
       providerUsed: 'Browser Fallback',
       usedBrowserFallback: true,
       durationSec,
+      failureReason: lastReason || undefined,
     };
   } finally {
     clearTimeout(masterTimer);
   }
+}
+
+export async function generateDialogueWithRouter(
+  options: DialogueRouterOptions
+): Promise<RouterResult> {
+  const cleanedTurns = options.turns
+    .map((t) => ({
+      speaker: t.speaker === 'Marcus' ? 'Marcus' : 'Elena',
+      line: t.line.trim(),
+    }))
+    .filter((t) => t.line.length > 0);
+
+  if (cleanedTurns.length === 0) {
+    throw new Error('Add at least one line of dialogue before generating.');
+  }
+
+  options.onStatusUpdate?.(
+    `Recording two-host dialogue (${options.voiceId} & ${options.secondaryVoiceId})...`,
+    'Primary Dialogue Engine'
+  );
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 55000);
+
+  try {
+    const res = await fetch('/api/dialogue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        turns: cleanedTurns,
+        voice: options.voiceId,
+        secondaryVoice: options.secondaryVoiceId,
+        language: options.language || 'en-US',
+        deliveryStyle: options.deliveryStyle || 'natural',
+        emotion: options.emotion || 'calm',
+        backgroundSound: options.backgroundSound || 'none',
+        backgroundVolume: options.backgroundVolume ?? 18,
+      }),
+      signal: controller.signal,
+    });
+
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && !ct.includes('text/html') && !ct.includes('application/json')) {
+      const providerUsed = res.headers.get('x-vocalwave-provider') || 'Primary Dialogue Engine';
+      const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
+      let blob = normalizeAudioBlob(
+        await res.blob(),
+        ct.includes('mpeg') ? 'audio/mpeg' : 'audio/wav'
+      );
+
+      if (options.backgroundSound && options.backgroundSound !== 'none' && !bgMixed) {
+        options.onStatusUpdate?.('Mixing studio background soundscape...', providerUsed);
+        blob = await mixBackgroundSoundIntoClientBlob(
+          blob,
+          options.backgroundSound,
+          options.backgroundVolume ?? 18
+        );
+      }
+
+      options.onStatusUpdate?.('Mastering podcast dialogue...', providerUsed);
+      const durationSec = await measureBlobDurationSec(blob);
+      const audioUrl = registerManagedAudioUrl(blob);
+      return {
+        audioUrl,
+        blob,
+        providerUsed,
+        usedBrowserFallback: false,
+        durationSec,
+      };
+    }
+
+    const reason = res.headers.get('x-vocalwave-reason') || `http-${res.status}`;
+    options.onStatusUpdate?.(
+      `Dialogue engine busy (${reason}) — using backup narrator...`,
+      'Backup Engine'
+    );
+  } catch {
+    options.onStatusUpdate?.('Dialogue engine unreachable — using backup narrator...', 'Backup Engine');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  // Graceful fallback to solo router reading the dialogue transcript
+  const joinedScript = cleanedTurns.map((t) => `${t.speaker}: ${t.line}`).join('. ');
+  return generateSpeechWithRouter({
+    text: joinedScript,
+    voiceId: options.voiceId,
+    language: options.language,
+    deliveryStyle: options.deliveryStyle,
+    emotion: options.emotion,
+    speed: options.speed,
+    pitch: options.pitch,
+    backgroundSound: options.backgroundSound,
+    backgroundVolume: options.backgroundVolume,
+    onStatusUpdate: options.onStatusUpdate,
+  });
+}
+
+export async function polishScriptWithAi(params: {
+  text: string;
+  mode: 'solo' | 'dialogue';
+  language: LanguageCode;
+  purpose?: string;
+}): Promise<{ polishedText: string; provider: string }> {
+  const res = await fetch('/api/script', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || 'Could not polish script right now.');
+  }
+  const data = (await res.json()) as { polishedText?: string; provider?: string };
+  if (!data.polishedText?.trim()) {
+    throw new Error('Script polisher returned empty output.');
+  }
+  return {
+    polishedText: data.polishedText.trim(),
+    provider: data.provider || 'auto-pacing',
+  };
 }

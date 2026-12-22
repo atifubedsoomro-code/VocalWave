@@ -1,20 +1,27 @@
-import { parseJsonBody, synthesizeWeilnetMp3Buffer } from '../../server/serverlessTts';
+import { LANGUAGE_NAMES, synthesizeWeilnetMp3Buffer } from '../_lib/audioCore.js';
+import {
+  enforceApiGuard,
+  parseJsonBody,
+  type ServerlessReqLike,
+  type ServerlessResLike,
+} from '../_lib/security.js';
 
-interface ServerlessReq {
-  method?: string;
-  body?: unknown;
-}
+export const maxDuration = 60;
 
-interface ServerlessRes {
-  status: (code: number) => ServerlessRes;
-  setHeader: (name: string, value: string) => void;
-  json: (data: unknown) => void;
-  send: (body: Buffer | string) => void;
-}
-
-export default async function handler(req: ServerlessReq, res: ServerlessRes) {
+export default async function handler(req: ServerlessReqLike, res: ServerlessResLike) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  if (
+    !enforceApiGuard(req, res, {
+      bucket: 'tts-backup-a',
+      maxBodyBytes: 64 * 1024,
+      limitPerMinute: 24,
+      limitPerHour: 160,
+    })
+  ) {
     return;
   }
 
@@ -26,11 +33,13 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
   }
 
   const voice = typeof body.voice === 'string' ? body.voice : 'Kore';
-  const language = typeof body.language === 'string' ? body.language : 'en-US';
+  const language =
+    typeof body.language === 'string' && LANGUAGE_NAMES[body.language] ? body.language : 'en-US';
 
   try {
     const mp3Buf = await synthesizeWeilnetMp3Buffer(text.slice(0, 2400), language, voice);
     if (!mp3Buf) {
+      res.setHeader('X-VocalWave-Reason', 'backup-a-empty');
       res.status(503).json({ error: 'Backup Engine A unavailable for this voice or language.' });
       return;
     }
@@ -39,7 +48,8 @@ export default async function handler(req: ServerlessReq, res: ServerlessRes) {
     res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
     res.setHeader('X-VocalWave-BgMixed', '0');
     res.status(200).send(mp3Buf);
-  } catch (err) {
-    res.status(503).json({ error: err instanceof Error ? err.message : 'Backup Engine A busy.' });
+  } catch {
+    res.setHeader('X-VocalWave-Reason', 'backup-a-error');
+    res.status(503).json({ error: 'Backup Engine A busy.' });
   }
 }

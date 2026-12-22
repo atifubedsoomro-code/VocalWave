@@ -85,7 +85,12 @@ export interface BriefingTrack {
   language: LanguageCode;
   category: BriefingCategory;
   emotion?: EmotionTag;
+  deliveryStyle?: DeliveryStyle;
   purpose?: PurposePresetId;
+  speed?: number;
+  pitch?: number;
+  backgroundSound?: BackgroundSound;
+  backgroundVolume?: number;
   providerUsed?: string;
   usedBrowserFallback?: boolean;
   mimeType?: string;

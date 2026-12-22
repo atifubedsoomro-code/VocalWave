@@ -5,6 +5,7 @@ import {
   Copy,
   FileAudio,
   GripVertical,
+  Loader2,
   Pause,
   Play,
   Subtitles,
@@ -61,6 +62,7 @@ export function GenerationSidebar({
   const [editingTitle, setEditingTitle] = useState(resultTrack?.title || '');
   const [copiedScript, setCopiedScript] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [exportingExt, setExportingExt] = useState<'wav' | 'mp3' | null>(null);
 
   const dragStartRef = useRef<{ clientX: number; startWidth: number } | null>(null);
 
@@ -135,11 +137,23 @@ export function GenerationSidebar({
       toast.error('Export unavailable in Browser Fallback mode');
       return;
     }
-    const ok = await exportTrackAudio(resultTrack, ext);
-    if (ok) {
-      toast.success(`Downloaded ${ext.toUpperCase()} audio`);
-    } else {
-      toast.error('Audio file missing from local cache');
+    setExportingExt(ext);
+    try {
+      const ok = await exportTrackAudio(resultTrack, ext);
+      if (ok) {
+        toast.success(`Downloaded ${ext.toUpperCase()} audio`, {
+          description:
+            ext === 'mp3'
+              ? 'Encoded as genuine MP3 with speed & pitch baked in.'
+              : 'Mastered WAV with speed & pitch baked in.',
+        });
+      } else {
+        toast.error('Audio file missing from local cache');
+      }
+    } catch {
+      toast.error(`Failed to encode ${ext.toUpperCase()} audio`);
+    } finally {
+      setExportingExt(null);
     }
   };
 
@@ -291,10 +305,20 @@ export function GenerationSidebar({
                   }}
                   className="w-full bg-transparent text-sm font-semibold text-white outline-none border-b border-transparent focus:border-[#27272a] pb-0.5"
                 />
-                <div className="mt-1 flex items-center gap-2 text-xs text-[#a1a1aa] font-mono tabular-nums">
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#a1a1aa] font-mono tabular-nums">
                   <span>{formatDuration(resultTrack.durationSec)}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{resultTrack.voice}</span>
+                  <span>
+                    {resultTrack.mode === 'dialogue' && resultTrack.secondaryVoice
+                      ? `${resultTrack.voice} & ${resultTrack.secondaryVoice}`
+                      : resultTrack.voice}
+                  </span>
+                  {resultTrack.mode === 'dialogue' && resultTrack.turns?.length ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{resultTrack.turns.length} turns</span>
+                    </>
+                  ) : null}
                 </div>
               </div>
 
@@ -349,23 +373,28 @@ export function GenerationSidebar({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={Boolean(resultTrack.usedBrowserFallback)}
+                    disabled={Boolean(resultTrack.usedBrowserFallback) || exportingExt !== null}
                     onClick={() => handleExportAudio('mp3')}
-                    title="Export MP3"
+                    title="Export real MP3 with baked speed & pitch"
                     aria-label="Export MP3"
                     className="flex h-8 px-2 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
                   >
-                    <FileAudio className="size-3.5" />
+                    {exportingExt === 'mp3' ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <FileAudio className="size-3.5" />
+                    )}
                     MP3
                   </button>
                   <button
                     type="button"
-                    disabled={Boolean(resultTrack.usedBrowserFallback)}
+                    disabled={Boolean(resultTrack.usedBrowserFallback) || exportingExt !== null}
                     onClick={() => handleExportAudio('wav')}
-                    title="Export WAV"
+                    title="Export WAV with baked speed & pitch"
                     aria-label="Export WAV"
                     className="flex h-8 px-2 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
                   >
+                    {exportingExt === 'wav' ? <Loader2 className="size-3 animate-spin" /> : null}
                     WAV
                   </button>
                   <button

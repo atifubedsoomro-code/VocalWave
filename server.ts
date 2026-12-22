@@ -16,6 +16,9 @@ import {
   synthesizeSpeechWithFreeFallback,
   synthesizeWeilnetWav,
 } from './server/fallbackProviders';
+import { enforceApiGuard, sanitizeFailureReason } from './api/_lib/security';
+import dialogueHandler from './api/dialogue';
+import scriptHandler from './api/script';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -573,6 +576,14 @@ async function startServer() {
       ok: true,
       hasApiKey: Boolean(process.env.GEMINI_API_KEY),
       freeFallbacksEnabled: true,
+      runtime: 'express',
+      endpoints: [
+        '/api/tts',
+        '/api/dialogue',
+        '/api/script',
+        '/api/tts/backup-a',
+        '/api/tts/backup-b',
+      ],
     });
   });
 
@@ -620,6 +631,17 @@ async function startServer() {
   // =========================================================================
 
   app.post('/api/tts', async (req, res) => {
+    if (
+      !enforceApiGuard(req, res, {
+        bucket: 'tts',
+        maxBodyBytes: 64 * 1024,
+        limitPerMinute: 20,
+        limitPerHour: 120,
+      })
+    ) {
+      return;
+    }
+
     try {
       const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       if (text.length < 2) {
@@ -628,6 +650,7 @@ async function startServer() {
       }
 
       if (!process.env.GEMINI_API_KEY) {
+        res.setHeader('X-VocalWave-Reason', 'no-api-key');
         res.status(503).json({ error: 'Primary voice engine unavailable; failing over.' });
         return;
       }
@@ -638,6 +661,13 @@ async function startServer() {
       const deliveryStyle =
         typeof req.body?.deliveryStyle === 'string' ? req.body.deliveryStyle : 'natural';
       const emotion = typeof req.body?.emotion === 'string' ? req.body.emotion : 'professional';
+      const stability = Math.min(100, Math.max(0, Number(req.body?.stability ?? 60)));
+      const stabilityCue =
+        stability >= 75
+          ? 'consistent even cadence and steady pitch'
+          : stability <= 35
+            ? 'expressive vocal variation and natural emotional inflection'
+            : 'balanced natural cadence';
       const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
       const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
 
@@ -647,7 +677,12 @@ async function startServer() {
           {
             type: 'text',
             text: cleanPlainTextForSpeech(text, true).slice(0, 3600),
-            annotations: [{ type: 'speech_metadata', style: `${deliveryStyle}, ${emotion} studio delivery` }],
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: `${deliveryStyle}, ${emotion} studio delivery, ${stabilityCue}`,
+              },
+            ],
           },
         ],
         response_format: { type: 'audio' },
@@ -657,6 +692,7 @@ async function startServer() {
 
       const rawBase64 = ttsInteraction.output_audio?.data;
       if (!rawBase64) {
+        res.setHeader('X-VocalWave-Reason', 'empty-audio-payload');
         res.status(502).json({ error: 'Empty audio from primary engine.' });
         return;
       }
@@ -671,12 +707,32 @@ async function startServer() {
       res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
       res.status(200).send(wavBuffer);
     } catch (err) {
+      res.setHeader('X-VocalWave-Reason', sanitizeFailureReason(err));
       const formatted = formatGeminiError(err);
       res.status(formatted.status >= 400 ? formatted.status : 503).json({ error: formatted.message });
     }
   });
 
+  app.post('/api/dialogue', async (req, res) => {
+    await dialogueHandler(req, res);
+  });
+
+  app.post('/api/script', async (req, res) => {
+    await scriptHandler(req, res);
+  });
+
   app.post('/api/tts/backup-a', async (req, res) => {
+    if (
+      !enforceApiGuard(req, res, {
+        bucket: 'tts-backup-a',
+        maxBodyBytes: 64 * 1024,
+        limitPerMinute: 24,
+        limitPerHour: 160,
+      })
+    ) {
+      return;
+    }
+
     try {
       const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       if (text.length < 2) {
@@ -704,6 +760,17 @@ async function startServer() {
   });
 
   app.post('/api/tts/backup-b', async (req, res) => {
+    if (
+      !enforceApiGuard(req, res, {
+        bucket: 'tts-backup-b',
+        maxBodyBytes: 64 * 1024,
+        limitPerMinute: 24,
+        limitPerHour: 160,
+      })
+    ) {
+      return;
+    }
+
     try {
       const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       if (text.length < 2) {

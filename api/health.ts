@@ -1,13 +1,6 @@
-interface ServerlessReq {
-  method?: string;
-}
+import type { ServerlessReqLike, ServerlessResLike } from './_lib/security.js';
 
-interface ServerlessRes {
-  status: (code: number) => ServerlessRes;
-  json: (data: unknown) => void;
-}
-
-export default function handler(req: ServerlessReq, res: ServerlessRes) {
+export default function handler(req: ServerlessReqLike, res: ServerlessResLike) {
   if (req.method && req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
@@ -18,5 +11,12 @@ export default function handler(req: ServerlessReq, res: ServerlessRes) {
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
     freeFallbacksEnabled: true,
     runtime: 'vercel',
+    endpoints: [
+      '/api/tts',
+      '/api/dialogue',
+      '/api/script',
+      '/api/tts/backup-a',
+      '/api/tts/backup-b',
+    ],
   });
 }
