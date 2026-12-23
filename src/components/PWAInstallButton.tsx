@@ -31,10 +31,10 @@ export function PWAInstallButton() {
         onClick={handleClick}
         aria-label="Download App"
         title="Install VocalWave on this device"
-        className="vw-btn-sheen inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors whitespace-nowrap shrink-0"
+        className="vw-btn-sheen inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/[0.06] px-3 text-xs font-medium text-zinc-100 hover:border-white/45 hover:text-white transition-colors whitespace-nowrap shrink-0"
       >
-        <Download className="size-3.5 shrink-0" />
-        <span className="hidden @[480px]:inline">Download App</span>
+        <Download className="size-4 shrink-0" />
+        <span className="hidden @[560px]:inline">Download App</span>
       </button>
 
       {guideOpen && (
@@ -58,8 +58,8 @@ export function PWAInstallButton() {
                   <h2 className="font-display text-sm font-semibold text-white">
                     Download VocalWave
                   </h2>
-                  <p className="text-[11px] text-zinc-400">
-                    Runs standalone with local offline storage
+                  <p className="text-xs text-zinc-300">
+                    Runs standalone and saves clips on your device
                   </p>
                 </div>
               </div>
@@ -67,37 +67,37 @@ export function PWAInstallButton() {
                 type="button"
                 onClick={() => setGuideOpen(false)}
                 aria-label="Close install instructions"
-                className="flex size-7 items-center justify-center rounded-lg border border-white/10 text-zinc-400 hover:border-white/30 hover:text-white"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/15 text-zinc-300 hover:border-white/40 hover:text-white"
               >
-                <X className="size-3.5" />
+                <X className="size-4" />
               </button>
             </div>
 
             {isIOS ? (
-              <ol className="space-y-2.5 rounded-xl border border-white/10 bg-black/40 p-3.5 text-xs text-zinc-300 leading-relaxed">
+              <ol className="space-y-2.5 rounded-xl border border-white/10 bg-black/40 p-3.5 text-xs text-zinc-200 leading-relaxed">
                 <li className="flex items-start gap-2.5">
-                  <span className="font-mono text-[10px] text-zinc-500 mt-0.5">01</span>
+                  <span className="font-mono text-xs text-zinc-400 mt-0.5">01</span>
                   <span>
-                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="size-3" /> Share</strong> button in Safari&apos;s toolbar.
+                    Tap the <strong className="text-white inline-flex items-center gap-1"><Share className="size-3.5" /> Share</strong> button in Safari&apos;s toolbar.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <span className="font-mono text-[10px] text-zinc-500 mt-0.5">02</span>
+                  <span className="font-mono text-xs text-zinc-400 mt-0.5">02</span>
                   <span>
                     Scroll down and select <strong className="text-white">Add to Home Screen</strong>.
                   </span>
                 </li>
               </ol>
             ) : (
-              <ol className="space-y-2.5 rounded-xl border border-white/10 bg-black/40 p-3.5 text-xs text-zinc-300 leading-relaxed">
+              <ol className="space-y-2.5 rounded-xl border border-white/10 bg-black/40 p-3.5 text-xs text-zinc-200 leading-relaxed">
                 <li className="flex items-start gap-2.5">
-                  <span className="font-mono text-[10px] text-zinc-500 mt-0.5">01</span>
+                  <span className="font-mono text-xs text-zinc-400 mt-0.5">01</span>
                   <span>
                     Open your browser&apos;s menu or look for the <strong className="text-white">Install</strong> icon in the address bar.
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
-                  <span className="font-mono text-[10px] text-zinc-500 mt-0.5">02</span>
+                  <span className="font-mono text-xs text-zinc-400 mt-0.5">02</span>
                   <span>
                     Choose <strong className="text-white">Install VocalWave</strong> (or <strong className="text-white">Add to Dock</strong> on Safari).
                   </span>
@@ -108,7 +108,7 @@ export function PWAInstallButton() {
             <button
               type="button"
               onClick={() => setGuideOpen(false)}
-              className="w-full rounded-xl bg-white py-2 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors"
+              className="min-h-[44px] w-full rounded-xl bg-white py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors"
             >
               Got it
             </button>

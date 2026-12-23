@@ -84,6 +84,7 @@ const GOOGLE_TRANSLATE_LANG: Record<string, string> = {
   'hi-IN': 'hi',
   'ar-XA': 'ar',
   'tr-TR': 'tr',
+  'ur-PK': 'ur',
 };
 
 function stripVocalMarkupForFallback(text: string): string {
@@ -98,7 +99,7 @@ function splitTextIntoChunks(text: string, maxChars: number): string[] {
   const cleaned = stripVocalMarkupForFallback(text);
   if (!cleaned) return [];
 
-  const sentences = cleaned.split(/(?<=[.!?。！？\n])\s+/);
+  const sentences = cleaned.split(/(?<=[.!?。！？۔؟\n])\s+/);
   const chunks: string[] = [];
   let current = '';
 
@@ -134,7 +135,7 @@ function splitTextIntoChunks(text: string, maxChars: number): string[] {
   }
 
   if (current) chunks.push(current);
-  return chunks.slice(0, 24);
+  return chunks.slice(0, 40);
 }
 
 /**
@@ -240,7 +241,8 @@ async function fetchWeilnetMp3(text: string, language: string, voice: string): P
 }
 
 async function fetchGoogleTranslateMp3(text: string, language: string): Promise<Buffer | null> {
-  const tl = GOOGLE_TRANSLATE_LANG[language] || 'en';
+  const tl = GOOGLE_TRANSLATE_LANG[language];
+  if (!tl) return null;
   const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
     tl
   )}&q=${encodeURIComponent(text)}`;
@@ -347,7 +349,8 @@ export async function synthesizeWeilnetWav(
   const mp3Buffers: Buffer[] = [];
   for (const chunk of chunks) {
     const buf = await fetchWeilnetMp3(chunk, language, voice);
-    if (buf) mp3Buffers.push(buf);
+    if (!buf) throw new Error('Backup engine failed on a script part.');
+    mp3Buffers.push(buf);
   }
   return convertMp3BuffersToWavBase64(mp3Buffers);
 }
@@ -361,7 +364,8 @@ export async function synthesizeGoogleTranslateWav(
   const mp3Buffers: Buffer[] = [];
   for (const chunk of chunks) {
     const buf = await fetchGoogleTranslateMp3(chunk, language);
-    if (buf) mp3Buffers.push(buf);
+    if (!buf) throw new Error('Backup engine failed on a script part.');
+    mp3Buffers.push(buf);
   }
   return convertMp3BuffersToWavBase64(mp3Buffers);
 }
@@ -379,9 +383,10 @@ export async function synthesizeSpeechWithFreeFallback(
   const mp3Buffers: Buffer[] = [];
   for (const chunk of chunks) {
     const buf = await synthesizeSegmentMp3(chunk, language, voice);
-    if (buf) {
-      mp3Buffers.push(buf);
+    if (!buf) {
+      throw new Error('Voice engine failed on a script part.');
     }
+    mp3Buffers.push(buf);
   }
 
   return convertMp3BuffersToWavBase64(mp3Buffers);
@@ -400,9 +405,10 @@ export async function synthesizeDialogueWithFreeFallback(
     const chunks = splitTextIntoChunks(turn.line, 175);
     for (const chunk of chunks) {
       const buf = await synthesizeSegmentMp3(chunk, language, turnVoice);
-      if (buf) {
-        mp3Buffers.push(buf);
+      if (!buf) {
+        throw new Error('Voice engine failed on a podcast line part.');
       }
+      mp3Buffers.push(buf);
     }
   }
 

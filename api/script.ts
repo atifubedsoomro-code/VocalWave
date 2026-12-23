@@ -19,7 +19,7 @@ function deterministicPolish(raw: string, mode: 'solo' | 'dialogue'): string {
     .trim();
 
   const sentences = cleaned
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?۔؟])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -28,7 +28,7 @@ function deterministicPolish(raw: string, mode: 'solo' | 'dialogue'): string {
   if (mode === 'dialogue') {
     const turns = sentences.slice(0, 10).map((s, idx) => {
       const speaker = idx % 2 === 0 ? 'Elena' : 'Marcus';
-      const normalized = /[.!?]$/.test(s) ? s : `${s}.`;
+      const normalized = /[.!?۔؟]$/.test(s) ? s : `${s}.`;
       return `${speaker}: ${normalized}`;
     });
     return turns.join('\n\n');
@@ -36,7 +36,7 @@ function deterministicPolish(raw: string, mode: 'solo' | 'dialogue'): string {
 
   return sentences
     .map((s, idx) => {
-      const normalized = /[.!?]$/.test(s) ? s : `${s}.`;
+      const normalized = /[.!?۔؟]$/.test(s) ? s : `${s}.`;
       if (idx === sentences.length - 1) return normalized;
       return idx % 2 === 0 ? `${normalized} [0.5s]` : `${normalized} [1s]`;
     })

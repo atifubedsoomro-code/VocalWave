@@ -706,13 +706,13 @@ export function Home3DLanding({
         ref={canvasMountRef}
         aria-label="Interactive 3D acoustic synthesizer stage"
         style={{ right: dockedRightPx > 0 ? `${dockedRightPx}px` : 0 }}
-        className="fixed top-14 bottom-0 left-0 z-0 pointer-events-none"
+        className="fixed top-16 bottom-0 left-0 z-0 pointer-events-none"
       />
 
       {/* Minimal Left-Edge Slide Rail (Only visible when workspace >= 1180px so it never overlaps cards) */}
       <div
         aria-label="Homepage chapters"
-        className="fixed left-4 top-[calc(50%+1.75rem)] -translate-y-1/2 z-20 hidden @[1180px]:flex flex-col gap-2 pointer-events-auto"
+        className="fixed left-4 top-[calc(50%+2rem)] -translate-y-1/2 z-20 hidden @[1180px]:flex flex-col gap-2 pointer-events-auto"
       >
         {SLIDES.map((s) => {
           const isCurrent = activeSlide === s.index;
@@ -722,10 +722,10 @@ export function Home3DLanding({
               type="button"
               onClick={() => scrollToSlide(s.index)}
               aria-label={`Jump to ${s.eyebrow}`}
-              className={`vw-btn-sheen flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-mono transition-all ${
+              className={`vw-btn-sheen flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3 text-xs font-mono transition-all ${
                 isCurrent
                   ? 'bg-white text-black font-semibold'
-                  : 'vw-glass-stage text-zinc-300 hover:text-white'
+                  : 'vw-glass-stage text-zinc-200 hover:text-white'
               }`}
             >
               <span>{s.code}</span>
@@ -741,11 +741,11 @@ export function Home3DLanding({
           ref={(el) => {
             slideRefs.current[0] = el;
           }}
-          className="min-h-[78dvh] flex items-center justify-start py-10"
+          className="flex items-start justify-start pt-4 pb-8 sm:pt-6 sm:pb-10"
         >
           <article
             style={getParallaxStyle(0)}
-            className="vw-glass-stage w-full max-w-2xl @[1280px]:max-w-3xl rounded-3xl p-6 @[640px]:p-9 transition-all duration-300"
+            className="vw-glass-stage w-full max-w-2xl @[1280px]:max-w-3xl rounded-3xl p-5 sm:p-8 transition-all duration-300"
           >
             <div className="flex items-center justify-between gap-3 text-xs font-mono uppercase tracking-wider text-zinc-300">
               <span className="flex items-center gap-2 text-white">
@@ -756,48 +756,24 @@ export function Home3DLanding({
             </div>
 
             <h1
-              className="mt-4 font-display text-3xl @[640px]:text-5xl font-semibold tracking-tight text-white leading-[1.06]"
+              className="mt-3 sm:mt-4 font-display text-[1.7rem] sm:text-4xl lg:text-5xl font-semibold tracking-tight text-white leading-[1.08]"
               style={{ textWrap: 'balance' }}
             >
               Sculpt studio AI voices, soundscapes, and synced video narration.
             </h1>
 
-            <p className="mt-4 text-sm @[640px]:text-base leading-relaxed text-zinc-200">
-              Zero login friction, browser-local caching, and real-time multi-engine voice failover.
-              Write any script, mix 23 ambient sound beds, and master synced video captions directly
-              in your browser.
+            <p className="mt-3 text-sm sm:text-base leading-relaxed text-zinc-200">
+              <span className="sm:hidden">
+                Turn scripts into natural AI voices, mix soundscapes, and sync video captions right in your browser.
+              </span>
+              <span className="hidden sm:inline">
+                No login needed. Write any script, layer 23 ambient sound beds, and sync video
+                captions directly in your browser with automatic backup voices.
+              </span>
             </p>
 
-            {/* Real Live Studio Stats Grid */}
-            <div className="mt-6 grid grid-cols-2 @[540px]:grid-cols-4 gap-2.5">
-              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
-                <p className="font-mono text-lg font-semibold text-white">
-                  {VOICE_CATALOG.length}
-                </p>
-                <p className="text-[11px] text-zinc-300">Neural Voices</p>
-              </div>
-              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
-                <p className="font-mono text-lg font-semibold text-white">
-                  {BACKGROUND_SOUND_OPTIONS.length - 1}
-                </p>
-                <p className="text-[11px] text-zinc-300">Ambient Beds</p>
-              </div>
-              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
-                <p className="font-mono text-lg font-semibold text-white">
-                  {LANGUAGE_OPTIONS.length}
-                </p>
-                <p className="text-[11px] text-zinc-300">Global Languages</p>
-              </div>
-              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
-                <p className="font-mono text-lg font-semibold text-white">3-Tier</p>
-                <p className="text-[11px] text-zinc-300">API Failover</p>
-              </div>
-            </div>
-
-            {/* Real-Time Overall Stats Showcase Card (Firestore) */}
-            <OverallStatsCard stats={globalStats} />
-
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+            {/* Primary CTA Buttons immediately above the fold on phone, laptop, and desktop */}
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <InteractiveCtaButton
                 label="Open Voice Generator"
                 hoverLabel="Start Creating"
@@ -812,9 +788,38 @@ export function Home3DLanding({
               />
             </div>
 
-            <div className="mt-6 flex items-center gap-2 border-t border-white/12 pt-4 text-xs text-zinc-300">
+            {/* Feature Stat Cards moved cleanly below the buttons */}
+            <div className="mt-6 grid grid-cols-2 @[540px]:grid-cols-4 gap-2.5">
+              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
+                <p className="font-mono text-lg font-semibold text-white">
+                  {VOICE_CATALOG.length}
+                </p>
+                <p className="text-xs text-zinc-300">Studio Voices</p>
+              </div>
+              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
+                <p className="font-mono text-lg font-semibold text-white">
+                  {BACKGROUND_SOUND_OPTIONS.length - 1}
+                </p>
+                <p className="text-xs text-zinc-300">Ambient Beds</p>
+              </div>
+              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
+                <p className="font-mono text-lg font-semibold text-white">
+                  {LANGUAGE_OPTIONS.length}
+                </p>
+                <p className="text-xs text-zinc-300">Languages</p>
+              </div>
+              <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
+                <p className="font-mono text-lg font-semibold text-white">Auto</p>
+                <p className="text-xs text-zinc-300">Backup voices</p>
+              </div>
+            </div>
+
+            {/* Overall Stats Showcase Card (Home only; hidden automatically on load error) */}
+            <OverallStatsCard stats={globalStats} />
+
+            <div className="mt-5 flex items-center gap-2 border-t border-white/12 pt-4 text-xs text-zinc-300">
               <ArrowDown className="size-3.5 animate-bounce text-white shrink-0" />
-              <span>Scroll down to audition voices, test 23 soundscapes, and inspect workflows</span>
+              <span>Scroll down to preview voices, test 23 soundscapes, and explore tools</span>
             </div>
           </article>
         </section>
@@ -834,7 +839,7 @@ export function Home3DLanding({
               <div>
                 <span className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-zinc-300">
                   <Radio className="size-3.5 text-white" />
-                  Pre-Cached Studio Cast · Instant Audition
+                  Studio Cast · Instant Voice Previews
                 </span>
                 <h2 className="mt-1.5 font-display text-2xl @[640px]:text-4xl font-semibold tracking-tight text-white">
                   Hear the 6 core VocalWave voices live.
@@ -852,11 +857,11 @@ export function Home3DLanding({
                     className="flex items-start justify-between gap-3 rounded-2xl border border-white/15 bg-[#09090d]/92 p-4 transition-colors hover:border-white/35"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-display text-sm font-semibold text-white">
                           {voice.name}
                         </h3>
-                        <span className="text-[11px] font-mono text-zinc-300">
+                        <span className="text-xs font-mono text-zinc-300">
                           {voice.gender} · {voice.accent}
                         </span>
                       </div>
@@ -874,16 +879,16 @@ export function Home3DLanding({
                           onPlayDemoVoice(voice.id, voice.demoUrl);
                         }}
                         aria-label={isPlaying ? `Pause ${voice.name}` : `Play ${voice.name} sample`}
-                        className={`flex size-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                        className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors ${
                           isPlaying
                             ? 'bg-white text-black'
                             : 'border border-white/25 bg-white/[0.08] text-white hover:bg-white hover:text-black'
                         }`}
                       >
                         {isPlaying ? (
-                          <Pause className="size-3.5 fill-current" />
+                          <Pause className="size-4 fill-current" />
                         ) : (
-                          <Play className="size-3.5 fill-current ml-0.5" />
+                          <Play className="size-4 fill-current ml-0.5" />
                         )}
                       </button>
                     )}
@@ -941,7 +946,7 @@ export function Home3DLanding({
                     className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3"
                   >
                     <p className="text-xs font-semibold text-white">{preset.label}</p>
-                    <p className="mt-1 font-mono text-[11px] text-zinc-300">
+                    <p className="mt-1 font-mono text-xs text-zinc-300">
                       {preset.deliveryStyle} · {preset.emotion} · {preset.speed.toFixed(2)}x
                     </p>
                   </div>
@@ -954,9 +959,9 @@ export function Home3DLanding({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
                   <Volume2 className="size-3.5" />
-                  Sample 6 of 23 Custom Ambient Soundscapes (6.5s Demo)
+                  Preview 6 of 23 Background Soundscapes
                 </p>
-                <span className="text-[11px] text-zinc-300">DSP mixed at studio WAV bitrate</span>
+                <span className="text-xs text-zinc-300">Blended cleanly behind voice</span>
               </div>
 
               <div className="grid grid-cols-1 @[520px]:grid-cols-2 @[760px]:grid-cols-3 gap-2.5">
@@ -971,22 +976,22 @@ export function Home3DLanding({
                     >
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold text-white">{bg.label}</p>
-                        <p className="truncate text-[11px] text-zinc-300">{bg.category}</p>
+                        <p className="truncate text-xs text-zinc-300">{bg.category}</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => handlePreviewAmbient(bg.value)}
-                        aria-label={active ? `Stop ${bg.label}` : `Play ${bg.label} 6.5s demo`}
-                        className={`flex size-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+                        aria-label={active ? `Stop ${bg.label}` : `Play ${bg.label} preview`}
+                        className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors ${
                           active
                             ? 'bg-white text-black'
                             : 'border border-white/25 bg-white/[0.08] text-white hover:bg-white hover:text-black'
                         }`}
                       >
                         {active ? (
-                          <Square className="size-3 fill-current" />
+                          <Square className="size-3.5 fill-current" />
                         ) : (
-                          <Play className="size-3 fill-current ml-0.5" />
+                          <Play className="size-3.5 fill-current ml-0.5" />
                         )}
                       </button>
                     </div>
@@ -1075,10 +1080,10 @@ export function Home3DLanding({
               <button
                 type="button"
                 onClick={onOpenDocs}
-                className="vw-btn-sheen inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#09090d]/90 px-4 py-2 text-xs font-medium text-zinc-200 hover:border-white/45 hover:text-white"
+                className="vw-btn-sheen inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/20 bg-[#09090d]/90 px-4 text-xs font-medium text-zinc-200 hover:border-white/45 hover:text-white"
               >
                 <BookOpen className="size-3.5" />
-                Inspect Failover Docs
+                View Documentation
               </button>
             </div>
           </article>
@@ -1099,10 +1104,10 @@ export function Home3DLanding({
               <div>
                 <span className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-zinc-300">
                   <HardDrive className="size-3.5 text-white" />
-                  Local IndexedDB Vault &amp; 12 Languages
+                  Private Device Library &amp; 12 Languages
                 </span>
                 <h2 className="mt-1.5 font-display text-2xl @[640px]:text-4xl font-semibold tracking-tight text-white">
-                  Instant local caching with zero accounts required.
+                  Instant offline playback with no accounts required.
                 </h2>
               </div>
               <span className="font-mono text-xs text-zinc-300">05 / 05</span>
@@ -1111,9 +1116,9 @@ export function Home3DLanding({
             <div className="grid grid-cols-1 @[580px]:grid-cols-2 gap-3">
               <div className="rounded-2xl border border-white/15 bg-[#09090d]/92 p-4 space-y-1">
                 <p className="font-mono text-2xl font-semibold text-white">{trackCount}</p>
-                <p className="text-xs font-semibold text-white">Clips in Browser Library</p>
+                <p className="text-xs font-semibold text-white">Clips in Device Library</p>
                 <p className="text-xs text-zinc-300">
-                  Stored privately in your device IndexedDB with automatic object-URL memory cleanup.
+                  Saved privately on your device for instant replay whenever you return.
                 </p>
               </div>
               <div className="rounded-2xl border border-white/15 bg-[#09090d]/92 p-4 space-y-1">
@@ -1129,15 +1134,15 @@ export function Home3DLanding({
             <div className="space-y-2 border-t border-white/12 pt-4">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
                 <Globe2 className="size-3.5 text-white" />
-                12 Supported Synthesis Languages
+                12 Supported Languages
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {LANGUAGE_OPTIONS.map((lang) => (
                   <span
                     key={lang.value}
-                    className="rounded-md border border-white/15 bg-[#09090d]/92 px-2.5 py-1 text-[11px] text-zinc-200"
+                    className="rounded-md border border-white/15 bg-[#09090d]/92 px-2.5 py-1.5 text-xs text-zinc-200"
                   >
-                    {lang.label} <span className="text-zinc-400">· {lang.nativeName}</span>
+                    {lang.label} <span className="text-zinc-300">· {lang.nativeName}</span>
                   </span>
                 ))}
               </div>

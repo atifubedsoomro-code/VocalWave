@@ -60,6 +60,57 @@ export async function exportTrackAudio(
   return true;
 }
 
+export function canShareAudioFiles(): boolean {
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function' ||
+    typeof File === 'undefined'
+  ) {
+    return false;
+  }
+  try {
+    const probe = new File([new Uint8Array(1)], 'clip.mp3', { type: 'audio/mpeg' });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+export async function shareTrackAudio(
+  track: BriefingTrack
+): Promise<'shared' | 'cancelled' | 'unavailable' | 'error'> {
+  if (!canShareAudioFiles()) return 'unavailable';
+  const blob = await getTrackAudioBlob(track.id);
+  if (!blob) return 'error';
+
+  try {
+    const ext: 'wav' | 'mp3' =
+      blob.type.includes('mpeg') || blob.type.includes('mp3') ? 'mp3' : 'mp3';
+    const processed = await renderProcessedAudioBlob(blob, {
+      format: ext,
+      speed: track.speed ?? 1.0,
+      pitch: track.pitch ?? 0,
+      mp3Kbps: 128,
+    });
+    const mime = processed.type || 'audio/mpeg';
+    const file = new File([processed], `${safeSlug(track.title)}.${ext}`, { type: mime });
+    if (!navigator.canShare({ files: [file] })) {
+      return 'unavailable';
+    }
+    await navigator.share({
+      files: [file],
+      title: track.title,
+    });
+    return 'shared';
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return 'cancelled';
+    }
+    return 'error';
+  }
+}
+
 function splitScriptIntoCaptionSegments(scriptText: string): string[] {
   const cleaned = scriptText
     .replace(/\[[^\]]+\]/g, ' ')
@@ -70,7 +121,7 @@ function splitScriptIntoCaptionSegments(scriptText: string): string[] {
   if (!cleaned) return [];
 
   return cleaned
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?۔؟])\s+/)
     .flatMap((sentence) => {
       const words = sentence.split(/\s+/);
       if (words.length <= 10) return [sentence];

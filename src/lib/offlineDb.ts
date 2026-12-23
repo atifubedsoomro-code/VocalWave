@@ -275,6 +275,21 @@ export async function deleteTrackAudioIfUnused(
   }
 }
 
+export async function deleteTrackAudioKey(key: string): Promise<void> {
+  memoryBlobCache.delete(key);
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_AUDIO, 'readwrite');
+      tx.objectStore(STORE_AUDIO).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+}
+
 export async function getTotalOfflineStorageBytes(): Promise<number> {
   try {
     const db = await openDatabase();

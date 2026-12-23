@@ -19,7 +19,7 @@ export function NotFoundPage({ path, onGoHome, onOpenStudio }: NotFoundPageProps
         <LoadingWave size="md" subtle />
       </div>
 
-      <p className="font-mono text-xs uppercase tracking-[0.22em] text-zinc-500">
+      <p className="font-mono text-xs uppercase tracking-[0.22em] text-zinc-300">
         Error 404
       </p>
 
@@ -30,7 +30,7 @@ export function NotFoundPage({ path, onGoHome, onOpenStudio }: NotFoundPageProps
         Signal not found.
       </h1>
 
-      <p className="mt-4 max-w-md text-sm sm:text-base text-[#a1a1aa] leading-relaxed">
+      <p className="mt-4 max-w-md text-sm sm:text-base text-zinc-300 leading-relaxed">
         No VocalWave page exists at{' '}
         <span className="font-mono text-xs text-white break-all">{safePath}</span>. Check the
         address or jump back into the studio.
@@ -40,7 +40,7 @@ export function NotFoundPage({ path, onGoHome, onOpenStudio }: NotFoundPageProps
         <button
           type="button"
           onClick={onGoHome}
-          className="vw-btn-sheen inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors"
+          className="vw-btn-sheen inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors"
         >
           <ArrowLeft className="size-3.5" />
           Return Home
@@ -49,7 +49,7 @@ export function NotFoundPage({ path, onGoHome, onOpenStudio }: NotFoundPageProps
         <button
           type="button"
           onClick={onOpenStudio}
-          className="vw-btn-sheen inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-5 py-2.5 text-xs font-medium text-white hover:border-white/40 transition-colors"
+          className="vw-btn-sheen inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/15 bg-white/[0.05] px-5 py-2.5 text-xs font-medium text-white hover:border-white/40 transition-colors"
         >
           <Sparkles className="size-3.5" />
           Open Voice Generator

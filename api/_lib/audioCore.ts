@@ -45,6 +45,7 @@ export const LANGUAGE_NAMES: Record<string, string> = {
   'hi-IN': 'Hindi',
   'ar-XA': 'Arabic',
   'tr-TR': 'Turkish',
+  'ur-PK': 'Urdu',
 };
 
 const VALID_BACKGROUND_SOUND_SET = new Set<string>([
@@ -457,6 +458,7 @@ export const GOOGLE_TRANSLATE_LANG: Record<string, string> = {
   'hi-IN': 'hi',
   'ar-XA': 'ar',
   'tr-TR': 'tr',
+  'ur-PK': 'ur',
 };
 
 export function cleanSpeechForServerless(raw: string): string {
@@ -470,10 +472,10 @@ export function cleanSpeechForServerless(raw: string): string {
     .trim();
 }
 
-export function splitSpeechChunks(text: string, maxChars = 175, maxChunks = 16): string[] {
+export function splitSpeechChunks(text: string, maxChars = 175, maxChunks = 40): string[] {
   const cleaned = cleanSpeechForServerless(text);
   if (!cleaned) return [];
-  const sentences = cleaned.split(/(?<=[.!?。！？\n])\s+/);
+  const sentences = cleaned.split(/(?<=[.!?。！？۔؟\n])\s+/);
   const chunks: string[] = [];
   let current = '';
 
@@ -562,13 +564,14 @@ export async function synthesizeWeilnetMp3Buffer(
   const voiceId = bucket[voice] || bucket.Kore;
   if (!voiceId) return null;
 
-  const chunks = splitSpeechChunks(text, 180, 16);
+  const chunks = splitSpeechChunks(text, 180, 40);
   if (chunks.length === 0) return null;
 
   const buffers: Buffer[] = [];
   for (const chunk of chunks) {
     const part = await fetchSingleWeilnetMp3(chunk, voiceId);
-    if (part) buffers.push(part);
+    if (!part) return null;
+    buffers.push(part);
   }
   return buffers.length > 0 ? concatMp3Chunks(buffers) : null;
 }
@@ -595,14 +598,16 @@ export async function synthesizeGoogleTranslateMp3Buffer(
   text: string,
   language: string
 ): Promise<Buffer | null> {
-  const tl = GOOGLE_TRANSLATE_LANG[language] || 'en';
-  const chunks = splitSpeechChunks(text, 175, 16);
+  const tl = GOOGLE_TRANSLATE_LANG[language];
+  if (!tl) return null;
+  const chunks = splitSpeechChunks(text, 175, 40);
   if (chunks.length === 0) return null;
 
   const buffers: Buffer[] = [];
   for (const chunk of chunks) {
     const part = await fetchSingleTranslateMp3(chunk, tl);
-    if (part) buffers.push(part);
+    if (!part) return null;
+    buffers.push(part);
   }
   return buffers.length > 0 ? concatMp3Chunks(buffers) : null;
 }
@@ -625,7 +630,8 @@ export async function synthesizeDialogueFallbackMp3Buffer(
     if (!part) {
       part = await synthesizeGoogleTranslateMp3Buffer(turn.line, language);
     }
-    if (part) buffers.push(part);
+    if (!part) return null;
+    buffers.push(part);
   }
   return buffers.length > 0 ? concatMp3Chunks(buffers) : null;
 }

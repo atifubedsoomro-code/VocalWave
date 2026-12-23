@@ -37,7 +37,7 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
     typeof body.language === 'string' && LANGUAGE_NAMES[body.language] ? body.language : 'en-US';
 
   try {
-    const mp3Buf = await synthesizeWeilnetMp3Buffer(text.slice(0, 2400), language, voice);
+    const mp3Buf = await synthesizeWeilnetMp3Buffer(text.slice(0, 5000), language, voice);
     if (!mp3Buf) {
       res.setHeader('X-VocalWave-Reason', 'backup-a-empty');
       res.status(503).json({ error: 'Backup Engine A unavailable for this voice or language.' });

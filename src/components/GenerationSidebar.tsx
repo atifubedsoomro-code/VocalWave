@@ -7,11 +7,20 @@ import {
   GripVertical,
   Pause,
   Play,
+  RotateCcw,
+  Share2,
   Subtitles,
   X,
 } from 'lucide-react';
-import { exportTrackAudio, exportTrackSrt, exportTrackVtt } from '../lib/exportUtils';
+import {
+  canShareAudioFiles,
+  exportTrackAudio,
+  exportTrackSrt,
+  exportTrackVtt,
+  shareTrackAudio,
+} from '../lib/exportUtils';
 import { formatDuration } from '../lib/offlineDb';
+import { isBackupProviderUsed } from '../services/ttsRouter';
 import type { BriefingTrack } from '../types/briefing';
 import { LoadingWave, LoadingWaveInline } from './LoadingWave';
 import { SplitActionButton } from './StudioButtons';
@@ -40,6 +49,7 @@ interface GenerationSidebarProps {
   onTogglePlayResult: () => void;
   onRenameResult: (trackId: string, nextTitle: string) => void;
   onSaveToLibrary: (track: BriefingTrack) => void;
+  onRetryResult?: (track: BriefingTrack) => void;
 }
 
 export function GenerationSidebar({
@@ -58,11 +68,14 @@ export function GenerationSidebar({
   onTogglePlayResult,
   onRenameResult,
   onSaveToLibrary,
+  onRetryResult,
 }: GenerationSidebarProps) {
   const [editingTitle, setEditingTitle] = useState(resultTrack?.title || '');
   const [copiedScript, setCopiedScript] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [exportingExt, setExportingExt] = useState<'wav' | 'mp3' | null>(null);
+  const [isSharing, setIsSharing] = useState(false);
+  const canShare = canShareAudioFiles();
 
   const dragStartRef = useRef<{ clientX: number; startWidth: number } | null>(null);
 
@@ -157,6 +170,19 @@ export function GenerationSidebar({
     }
   };
 
+  const handleShareAudio = async () => {
+    if (!resultTrack || resultTrack.usedBrowserFallback || isSharing) return;
+    setIsSharing(true);
+    try {
+      const status = await shareTrackAudio(resultTrack);
+      if (status === 'error') {
+        toast.error('Could not prepare audio for sharing');
+      }
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
   return (
     <>
       {/* Mobile backdrop only (< md) */}
@@ -169,7 +195,7 @@ export function GenerationSidebar({
       <aside
         aria-label="Generation studio side panel"
         style={{ width: `${width}px` }}
-        className="vw-glass fixed right-0 top-14 bottom-0 z-50 w-full max-w-[92vw] md:max-w-none md:static md:top-auto md:bottom-auto md:h-dvh md:z-30 md:shrink-0 border-l border-white/15 shadow-2xl flex flex-col overflow-hidden"
+        className="vw-glass fixed right-0 top-16 bottom-0 z-50 w-full max-w-[92vw] md:max-w-none md:static md:top-auto md:bottom-auto md:h-dvh md:z-30 md:shrink-0 border-l border-white/15 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Chrome Side-Panel Style Draggable Left Border Resizer (Desktop >= md) */}
         <div
@@ -210,27 +236,27 @@ export function GenerationSidebar({
           </div>
 
           {isDragging && (
-            <span className="pointer-events-none absolute -left-14 top-16 rounded-md border border-white/25 bg-[#0b0b0e]/95 px-2 py-0.5 font-mono text-[10px] text-white shadow-lg">
+            <span className="pointer-events-none absolute -left-16 top-16 rounded-md border border-white/25 bg-[#0b0b0e]/95 px-2 py-0.5 font-mono text-xs text-white shadow-lg">
               {width}px
             </span>
           )}
         </div>
 
-        {/* Locked Constant Header aligned to main h-14 Top Navbar */}
-        <div className="shrink-0 h-14 px-5 flex items-center justify-between border-b border-white/12 bg-black/25">
+        {/* Locked Constant Header aligned to main h-16 Top Navbar */}
+        <div className="shrink-0 h-16 px-5 flex items-center justify-between border-b border-white/12 bg-black/25">
           <div className="min-w-0">
             <h2 className="font-display text-sm font-semibold text-white truncate">
               {isGenerating ? 'Generating Voice' : 'Studio Output'}
             </h2>
-            <p className="hidden md:block text-[10px] font-mono text-zinc-400">
-              Drag border to resize · {width}px
+            <p className="hidden md:block text-xs text-zinc-400 truncate">
+              Preview &amp; export generated audio
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close generation side panel"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-[#a1a1aa] hover:text-white transition-colors"
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-zinc-300 hover:text-white transition-colors"
           >
             <X className="size-4" />
           </button>
@@ -250,15 +276,15 @@ export function GenerationSidebar({
             </p>
           </div>
 
-          {/* 2. Live Step-by-Step Failover Status */}
+          {/* 2. Live Step-by-Step Progress */}
           {steps.length > 0 && (
             <div className="space-y-2.5 border-t border-white/12 pt-4">
-              <p className="text-xs font-medium text-[#a1a1aa]">Pipeline Status</p>
-              <ol className="space-y-2">
+              <p className="text-xs font-medium text-zinc-300">Progress</p>
+              <ol className="cadence-scroll max-h-48 space-y-2 overflow-y-auto pr-1">
                 {steps.map((step, idx) => (
                   <li key={step.id} className="flex items-start gap-2.5 text-xs">
                     <span
-                      className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] ${
+                      className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-xs ${
                         step.status === 'done'
                           ? 'bg-white text-black'
                           : 'border border-white/40 text-white'
@@ -268,7 +294,7 @@ export function GenerationSidebar({
                     </span>
                     <span
                       className={
-                        step.status === 'done' ? 'text-[#a1a1aa]' : 'text-white font-medium'
+                        step.status === 'done' ? 'text-zinc-300' : 'text-white font-medium'
                       }
                     >
                       {step.text}
@@ -325,8 +351,8 @@ export function GenerationSidebar({
               </div>
 
               {resultTrack.usedBrowserFallback && (
-                <p className="rounded-lg border border-[#27272a] bg-[#121215] px-3 py-2 text-xs text-[#a1a1aa]">
-                  Played via Browser Fallback (Export unavailable)
+                <p className="rounded-lg border border-[#27272a] bg-[#121215] px-3 py-2 text-xs text-zinc-300">
+                  Played via device voice preview (Export unavailable)
                 </p>
               )}
 
@@ -336,7 +362,7 @@ export function GenerationSidebar({
                   type="button"
                   onClick={onTogglePlayResult}
                   aria-label={isPlayingCurrent ? 'Pause preview' : 'Play preview'}
-                  className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors"
+                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors"
                 >
                   {isPlayingCurrent ? (
                     <Pause className="size-4 fill-current" />
@@ -361,6 +387,25 @@ export function GenerationSidebar({
                 </div>
               </div>
 
+              {isBackupProviderUsed(resultTrack.providerUsed, resultTrack.usedBrowserFallback) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-xs text-zinc-200">
+                  <span className="min-w-0 flex-1">
+                    Made with a backup voice. It may sound different.
+                  </span>
+                  {onRetryResult && (
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => onRetryResult(resultTrack)}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-white/25 bg-white/[0.08] px-3 text-xs font-medium text-white hover:bg-white hover:text-black disabled:opacity-40 transition-colors"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      Try again
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Save + Compact Export Icons */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-3">
                 <SplitActionButton
@@ -369,7 +414,7 @@ export function GenerationSidebar({
                   success={savedToLibrary}
                   label={savedToLibrary ? 'Saved' : 'Save to Library'}
                   icon={<BookmarkPlus className="size-4" />}
-                  className="!h-8 !text-xs"
+                  className="!text-xs"
                 />
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -379,7 +424,7 @@ export function GenerationSidebar({
                     onClick={() => handleExportAudio('mp3')}
                     title="Export real MP3 with baked speed & pitch"
                     aria-label="Export MP3"
-                    className="flex h-8 px-2 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
+                    className="flex min-h-[44px] min-w-[44px] px-2.5 items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-xs font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
                   >
                     {exportingExt === 'mp3' ? (
                       <LoadingWaveInline tone="light" />
@@ -394,11 +439,27 @@ export function GenerationSidebar({
                     onClick={() => handleExportAudio('wav')}
                     title="Export WAV with baked speed & pitch"
                     aria-label="Export WAV"
-                    className="flex h-8 px-2 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
+                    className="flex min-h-[44px] min-w-[44px] px-2.5 items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] text-xs font-mono text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
                   >
                     {exportingExt === 'wav' ? <LoadingWaveInline tone="light" /> : null}
                     WAV
                   </button>
+                  {canShare && !resultTrack.usedBrowserFallback && (
+                    <button
+                      type="button"
+                      disabled={isSharing}
+                      onClick={handleShareAudio}
+                      title="Share audio"
+                      aria-label="Share audio"
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/40 disabled:opacity-35 transition-colors"
+                    >
+                      {isSharing ? (
+                        <LoadingWaveInline tone="light" />
+                      ) : (
+                        <Share2 className="size-4" />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -407,9 +468,9 @@ export function GenerationSidebar({
                     }}
                     title="Export SRT captions"
                     aria-label="Export SRT captions"
-                    className="flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/40 transition-colors"
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/40 transition-colors"
                   >
-                    <Subtitles className="size-3.5" />
+                    <Subtitles className="size-4" />
                   </button>
                   <button
                     type="button"
@@ -419,7 +480,7 @@ export function GenerationSidebar({
                     }}
                     title="Export VTT captions"
                     aria-label="Export VTT captions"
-                    className="flex h-8 px-2 items-center rounded-lg border border-white/15 bg-white/[0.05] text-[11px] font-mono text-zinc-200 hover:border-white/40 transition-colors"
+                    className="flex min-h-[44px] min-w-[44px] px-2.5 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-xs font-mono text-zinc-200 hover:border-white/40 transition-colors"
                   >
                     VTT
                   </button>
@@ -428,9 +489,9 @@ export function GenerationSidebar({
                     onClick={handleCopyScript}
                     title="Copy script text"
                     aria-label="Copy script text"
-                    className="flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/40 transition-colors"
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/40 transition-colors"
                   >
-                    {copiedScript ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copiedScript ? <Check className="size-4" /> : <Copy className="size-4" />}
                   </button>
                 </div>
               </div>

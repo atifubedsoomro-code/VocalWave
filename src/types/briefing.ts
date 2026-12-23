@@ -40,7 +40,8 @@ export type LanguageCode =
   | 'it-IT'
   | 'hi-IN'
   | 'ar-XA'
-  | 'tr-TR';
+  | 'tr-TR'
+  | 'ur-PK';
 
 export interface VoiceProfile {
   id: GeminiVoice;
@@ -99,6 +100,9 @@ export interface BriefingTrack {
   coverUrl: string;
   createdAt: number;
   hasOfflineAudio: boolean;
+  lineAudioIds?: string[];
+  customBgAudioId?: string;
+  customBgName?: string;
 }
 
 export interface SavedOfflinePlaylist {

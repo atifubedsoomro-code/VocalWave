@@ -127,7 +127,7 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
   }
 
   // Direct external API / cURL callers auto-failover seamlessly inside /api/tts
-  const mp3A = await synthesizeWeilnetMp3Buffer(rawText.slice(0, 2400), language, rawVoice);
+  const mp3A = await synthesizeWeilnetMp3Buffer(rawText.slice(0, 5000), language, rawVoice);
   if (mp3A) {
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
@@ -136,7 +136,7 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
     return;
   }
 
-  const mp3B = await synthesizeGoogleTranslateMp3Buffer(rawText.slice(0, 2400), language);
+  const mp3B = await synthesizeGoogleTranslateMp3Buffer(rawText.slice(0, 5000), language);
   if (mp3B) {
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-VocalWave-Provider', 'Backup Engine B');

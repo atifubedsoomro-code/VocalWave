@@ -122,36 +122,36 @@ export function StudioSettingsPanel({
           type="button"
           onClick={onClose}
           aria-label="Close settings"
-          className="flex size-7 items-center justify-center rounded-lg border border-white/10 text-[#a1a1aa] hover:text-white hover:border-white/30"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-zinc-300 hover:text-white hover:border-white/30"
         >
-          <X className="size-3.5" />
+          <X className="size-4" />
         </button>
       </div>
 
       {/* Personal Profile (100% Local-First) */}
       <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-2.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-white">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-white">
           <User className="size-3.5" />
           <span>Personal Profile</span>
         </div>
 
-        <label className="block text-[11px] space-y-1">
-          <span className="text-[#a1a1aa]">Display Name</span>
+        <label className="block text-xs space-y-1">
+          <span className="text-zinc-300">Display Name</span>
           <input
             type="text"
             value={onboarding.userName || ''}
             onChange={(e) => onUpdateOnboarding({ userName: e.target.value })}
             placeholder="Your name"
-            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+            className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/40"
           />
         </label>
 
-        <label className="block text-[11px] space-y-1">
-          <span className="text-[#a1a1aa]">Heard About VocalWave On</span>
+        <label className="block text-xs space-y-1">
+          <span className="text-zinc-300">Heard About VocalWave On</span>
           <select
             value={onboarding.referralSource || 'YouTube'}
             onChange={(e) => onUpdateOnboarding({ referralSource: e.target.value })}
-            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
+            className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-2 text-xs text-white outline-none focus:border-white/40"
           >
             {REFERRAL_SOURCES.map((src) => (
               <option key={src} value={src}>
@@ -164,15 +164,15 @@ export function StudioSettingsPanel({
 
       {/* Personalized Studio Defaults */}
       <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-2.5">
-        <p className="text-[11px] font-medium text-white">Default Studio Preferences</p>
+        <p className="text-xs font-medium text-white">Default Studio Preferences</p>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="block text-[11px] space-y-1">
-            <span className="text-[#a1a1aa]">Default Voice</span>
+          <label className="block text-xs space-y-1">
+            <span className="text-zinc-300">Default Voice</span>
             <select
               value={prefs.voice}
               onChange={(e) => onUpdatePrefs({ voice: e.target.value as GeminiVoice })}
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-2 text-xs text-white outline-none"
             >
               {VOICE_CATALOG.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -182,12 +182,12 @@ export function StudioSettingsPanel({
             </select>
           </label>
 
-          <label className="block text-[11px] space-y-1">
-            <span className="text-[#a1a1aa]">Co-Host Voice</span>
+          <label className="block text-xs space-y-1">
+            <span className="text-zinc-300">Co-Host Voice</span>
             <select
               value={prefs.secondaryVoice}
               onChange={(e) => onUpdatePrefs({ secondaryVoice: e.target.value as GeminiVoice })}
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-2 text-xs text-white outline-none"
             >
               {VOICE_CATALOG.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -197,12 +197,12 @@ export function StudioSettingsPanel({
             </select>
           </label>
 
-          <label className="block text-[11px] space-y-1">
-            <span className="text-[#a1a1aa]">Language</span>
+          <label className="block text-xs space-y-1">
+            <span className="text-zinc-300">Language</span>
             <select
               value={prefs.language}
               onChange={(e) => onUpdatePrefs({ language: e.target.value as LanguageCode })}
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-2 text-xs text-white outline-none"
             >
               {LANGUAGE_OPTIONS.map((l) => (
                 <option key={l.value} value={l.value}>
@@ -212,12 +212,12 @@ export function StudioSettingsPanel({
             </select>
           </label>
 
-          <label className="block text-[11px] space-y-1">
-            <span className="text-[#a1a1aa]">Emotion</span>
+          <label className="block text-xs space-y-1">
+            <span className="text-zinc-300">Emotion</span>
             <select
               value={prefs.emotion}
               onChange={(e) => onUpdatePrefs({ emotion: e.target.value as EmotionTag })}
-              className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-1.5 text-[11px] text-white outline-none"
+              className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2 py-2 text-xs text-white outline-none"
             >
               {EMOTION_OPTIONS.map((em) => (
                 <option key={em.value} value={em.value}>
@@ -228,12 +228,12 @@ export function StudioSettingsPanel({
           </label>
         </div>
 
-        <label className="block text-[11px] space-y-1">
-          <span className="text-[#a1a1aa]">Delivery Style</span>
+        <label className="block text-xs space-y-1">
+          <span className="text-zinc-300">Delivery Style</span>
           <select
             value={prefs.deliveryStyle}
             onChange={(e) => onUpdatePrefs({ deliveryStyle: e.target.value as DeliveryStyle })}
-            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] text-white outline-none"
+            className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-2 text-xs text-white outline-none"
           >
             {DELIVERY_STYLE_OPTIONS.map((ds) => (
               <option key={ds.value} value={ds.value}>
@@ -243,12 +243,12 @@ export function StudioSettingsPanel({
           </select>
         </label>
 
-        <label className="block text-[11px] space-y-1">
-          <span className="text-[#a1a1aa]">Default Background Sound</span>
+        <label className="block text-xs space-y-1">
+          <span className="text-zinc-300">Default Background Sound</span>
           <select
             value={prefs.backgroundSound}
             onChange={(e) => onUpdatePrefs({ backgroundSound: e.target.value as BackgroundSound })}
-            className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] text-white outline-none"
+            className="min-h-[44px] w-full rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-2 text-xs text-white outline-none"
           >
             {BACKGROUND_SOUND_OPTIONS.map((bg) => (
               <option key={bg.value} value={bg.value}>
@@ -259,8 +259,8 @@ export function StudioSettingsPanel({
         </label>
 
         <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#a1a1aa]">Default Stability</span>
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-zinc-300">Default Stability</span>
             <span className="font-mono text-white">{prefs.stability}%</span>
           </div>
           <input
@@ -274,8 +274,8 @@ export function StudioSettingsPanel({
         </div>
 
         <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#a1a1aa]">Default Playback Speed</span>
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-zinc-300">Default Playback Speed</span>
             <span className="font-mono text-white">{prefs.speed.toFixed(2)}x</span>
           </div>
           <input
@@ -291,7 +291,7 @@ export function StudioSettingsPanel({
         </div>
 
         <div className="space-y-1.5 pt-0.5">
-          <span className="block text-[11px] text-[#a1a1aa]">Player Position</span>
+          <span className="block text-xs text-zinc-300">Player Position</span>
           <div className="grid grid-cols-2 gap-1.5">
             {(
               [
@@ -305,10 +305,10 @@ export function StudioSettingsPanel({
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdatePrefs({ playerLayout: opt.id })}
-                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                  className={`min-h-[44px] rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors ${
                     active
                       ? 'border-white bg-white text-black'
-                      : 'border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-white/40 hover:text-white'
+                      : 'border-[#27272a] bg-[#09090b] text-zinc-200 hover:border-white/40 hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -322,10 +322,10 @@ export function StudioSettingsPanel({
       {/* Local Library Storage & JSON Backup/Restore */}
       <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-[#a1a1aa]">Local Storage</span>
+          <span className="text-zinc-300">Local Storage</span>
           <span className="font-mono text-white">{formatBytes(totalOfflineBytes)}</span>
         </div>
-        <p className="text-[11px] text-zinc-500">
+        <p className="text-xs text-zinc-300">
           {trackCount} clip{trackCount === 1 ? '' : 's'} saved privately on this device. Export a
           JSON backup to move settings &amp; clips between devices.
         </p>
@@ -334,18 +334,18 @@ export function StudioSettingsPanel({
             type="button"
             disabled={exporting}
             onClick={handleExportClick}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] py-2 text-xs font-medium text-white hover:border-white/40 disabled:opacity-60"
           >
-            {exporting ? <LoadingWaveInline tone="light" /> : <Download className="size-3" />}
+            {exporting ? <LoadingWaveInline tone="light" /> : <Download className="size-3.5" />}
             {exporting ? 'Exporting...' : 'Export Backup'}
           </button>
           <button
             type="button"
             disabled={importing}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:border-white/40 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] py-2 text-xs font-medium text-white hover:border-white/40 disabled:opacity-60"
           >
-            {importing ? <LoadingWaveInline tone="light" /> : <Upload className="size-3" />}
+            {importing ? <LoadingWaveInline tone="light" /> : <Upload className="size-3.5" />}
             {importing ? 'Importing...' : 'Import Backup'}
           </button>
         </div>
@@ -355,7 +355,7 @@ export function StudioSettingsPanel({
         <button
           type="button"
           onClick={onReplayWelcome}
-          className="vw-btn-sheen inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] py-2 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
+          className="vw-btn-sheen inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] py-2 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
         >
           <RotateCcw className="size-3.5" />
           Replay Welcome Setup
@@ -365,10 +365,10 @@ export function StudioSettingsPanel({
           <button
             type="button"
             onClick={onClearAllTracks}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#27272a] py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300 transition-colors"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#27272a] py-2 text-xs font-medium text-zinc-200 hover:border-red-500/40 hover:text-red-300 transition-colors"
           >
             <Trash2 className="size-3.5" />
-            Clear Local Audio Cache
+            Clear Saved Audio
           </button>
         )}
       </div>

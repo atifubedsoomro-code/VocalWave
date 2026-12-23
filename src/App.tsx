@@ -10,7 +10,6 @@ import {
 import { GenerationSidebar, type GenerationStepLog } from './components/GenerationSidebar';
 import { Home3DLanding } from './components/Home3DLanding';
 import { LibraryView } from './components/LibraryView';
-import { OverallStatsMini } from './components/OverallStats';
 import { NotFoundPage } from './components/NotFoundPage';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { VideoVoiceoverStudio } from './components/VideoVoiceoverStudio';
@@ -26,9 +25,11 @@ import { triggerBlobDownload } from './lib/exportUtils';
 import {
   deleteOfflinePlaylist,
   deleteTrackAudioIfUnused,
+  deleteTrackAudioKey,
   exportLocalLibraryBackup,
   formatDuration,
   getTotalOfflineStorageBytes,
+  getTrackAudioBlob,
   getTrackAudioUrl,
   importLocalLibraryBackup,
   listOfflinePlaylists,
@@ -52,10 +53,12 @@ import {
 import {
   generateDialogueWithRouter,
   generateSpeechWithRouter,
+  rebuildDialogueTrack,
   revokeManagedAudioUrl,
 } from './services/ttsRouter';
 import type {
   BriefingTrack,
+  DialogueTurn,
   GeminiVoice,
   OnboardingState,
   SavedOfflinePlaylist,
@@ -90,12 +93,12 @@ const ROUTE_SEO: Record<AppView, { title: string; description: string }> = {
   home: {
     title: 'VocalWave — AI Voice Studio',
     description:
-      'Explore VocalWave in interactive 3D: expressive AI voice synthesis, multi-provider failover, and timeline-synced video voiceovers.',
+      'Create expressive AI voiceovers, layer ambient soundscapes, and sync video captions directly in your browser with automatic backup voices.',
   },
   studio: {
     title: 'Voice Generator — VocalWave AI Studio',
     description:
-      'Generate studio AI voice narration with purpose presets, pause controls, and automatic multi-provider failover on VocalWave.',
+      'Generate natural AI voice narration with simple presets, pause controls, and automatic backup voices on VocalWave.',
   },
   voiceovers: {
     title: 'Video Voiceovers & Captions — VocalWave Studio',
@@ -105,27 +108,27 @@ const ROUTE_SEO: Record<AppView, { title: string; description: string }> = {
   library: {
     title: 'Local Audio Library — VocalWave',
     description:
-      'Manage locally cached AI voiceovers, organize saved mixes, rename clips, and export MP3, WAV, SRT, or VTT files.',
+      'Manage saved AI voiceovers, organize mixes, rename clips, and export MP3, WAV, SRT, or VTT files.',
   },
   voices: {
     title: 'Studio Voice Directory — VocalWave',
     description:
-      'Audition pre-cached studio voices instantly across genders, accents, and tones with zero wait.',
+      'Instant voice previews across genders, accents, and tones with zero wait.',
   },
   policy: {
     title: 'Privacy Policy — VocalWave',
     description:
-      'Review VocalWave local-first IndexedDB storage privacy and zero-tracking policy.',
+      'Review VocalWave private on-device storage and zero-tracking policy.',
   },
   support: {
     title: 'Support Center — VocalWave',
     description:
-      'Troubleshooting answers for voice synthesis, failover playback, and video voiceover exports.',
+      'Help and answers for voice generation, playback, and video voiceover exports.',
   },
   documentation: {
-    title: 'Documentation & Failover API — VocalWave',
+    title: 'Documentation — VocalWave',
     description:
-      'Learn VocalWave voice controls, video caption workflows, and multi-provider circuit-breaker API routing.',
+      'Learn VocalWave voice controls, video caption workflows, and backup voice routing.',
   },
   dev: {
     title: 'Team Terminators — VocalWave Developers',
@@ -220,9 +223,11 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
   const [isGenerating, setIsGenerating] = useState(false);
+  const [redoingTurnIndex, setRedoingTurnIndex] = useState<number | null>(null);
   const [generationSteps, setGenerationSteps] = useState<GenerationStepLog[]>([]);
   const [resultTrack, setResultTrack] = useState<BriefingTrack | null>(null);
   const [resultSavedToLibrary, setResultSavedToLibrary] = useState(false);
+  const lastGeneratePayloadRef = useRef<StudioGeneratePayload | null>(null);
 
   const isDesktopSplit = viewportWidth >= 768;
   const maxSidebarWidth = Math.max(280, Math.min(620, viewportWidth - 400));
@@ -623,6 +628,7 @@ export default function App() {
 
   // Multi-Provider Failover Voice Generation wired to Right-Side Sidebar
   const handleGenerateVoice = async (payload: StudioGeneratePayload) => {
+    lastGeneratePayloadRef.current = payload;
     stopDemoAudio();
     setSidebarOpen(true);
     setIsGenerating(true);
@@ -648,7 +654,8 @@ export default function App() {
           ? await generateDialogueWithRouter({
               turns: payload.turns,
               voiceId: payload.voiceId,
-              secondaryVoiceId: payload.secondaryVoiceId || (payload.voiceId === 'Puck' ? 'Kore' : 'Puck'),
+              secondaryVoiceId:
+                payload.secondaryVoiceId || (payload.voiceId === 'Puck' ? 'Kore' : 'Puck'),
               language: payload.language,
               deliveryStyle: payload.deliveryStyle,
               emotion: payload.emotion,
@@ -656,6 +663,7 @@ export default function App() {
               pitch: payload.pitch,
               backgroundSound: payload.backgroundSound,
               backgroundVolume: payload.backgroundVolume,
+              customBgBlob: payload.customBgBlob,
               onStatusUpdate: (stepMessage) => pushStep(stepMessage),
             })
           : await generateSpeechWithRouter({
@@ -669,7 +677,8 @@ export default function App() {
               pitch: payload.pitch,
               backgroundSound: payload.backgroundSound,
               backgroundVolume: payload.backgroundVolume,
-              globalTimeoutMs: 90000,
+              customBgBlob: payload.customBgBlob,
+              globalTimeoutMs: 180000,
               onStatusUpdate: (stepMessage) => pushStep(stepMessage),
             });
 
@@ -680,6 +689,25 @@ export default function App() {
       if (result.blob) {
         await saveTrackAudioBlob(id, result.blob);
       }
+
+      // Store dry per-line podcast audio blobs so any single line can be redone later
+      let lineAudioIds: string[] | undefined;
+      if (result.lineBlobs && result.lineBlobs.length > 0) {
+        lineAudioIds = [];
+        for (let idx = 0; idx < result.lineBlobs.length; idx++) {
+          const lineKey = `${id}_line_${idx}`;
+          await saveTrackAudioBlob(lineKey, result.lineBlobs[idx]);
+          lineAudioIds.push(lineKey);
+        }
+      }
+
+      // Keep uploaded background music locally in IndexedDB so podcast line redos preserve it
+      let customBgAudioId: string | undefined;
+      if (payload.customBgBlob && payload.customBgBlob.size > 0) {
+        customBgAudioId = `${id}_bg`;
+        await saveTrackAudioBlob(customBgAudioId, payload.customBgBlob);
+      }
+
       if (result.audioUrl) {
         revokeManagedAudioUrl(result.audioUrl);
       }
@@ -690,7 +718,10 @@ export default function App() {
         summary: payload.text.slice(0, 140),
         keyTakeaways: [],
         scriptText: payload.text,
-        turns: payload.turns,
+        turns:
+          payload.mode === 'dialogue' && payload.turns
+            ? payload.turns.filter((t) => t.line.trim().length > 0)
+            : payload.turns,
         mode: payload.mode === 'dialogue' ? 'dialogue' : 'verbatim',
         voice: payload.voiceId,
         secondaryVoice: payload.mode === 'dialogue' ? payload.secondaryVoiceId : undefined,
@@ -705,12 +736,15 @@ export default function App() {
         backgroundVolume: payload.backgroundVolume,
         providerUsed: result.providerUsed,
         usedBrowserFallback: result.usedBrowserFallback,
-        mimeType: result.blob?.type || 'audio/mpeg',
+        mimeType: result.blob?.type || 'audio/wav',
         durationSec: result.durationSec,
         byteLength: result.blob?.size || 0,
         coverUrl: '',
         createdAt: Date.now(),
         hasOfflineAudio: Boolean(result.blob),
+        lineAudioIds,
+        customBgAudioId,
+        customBgName: payload.customBgName,
       };
 
       setGenerationSteps((prev) => [
@@ -727,7 +761,6 @@ export default function App() {
       setResultTrack(generatedTrack);
       setCurrentTrackId(generatedTrack.id);
 
-      // Auto-save to local library list so user never loses recent work, while keeping explicit Save to Library feedback
       setTracks((prev) => [generatedTrack, ...prev]);
       setResultSavedToLibrary(true);
       await refreshLibraryMetrics();
@@ -752,6 +785,152 @@ export default function App() {
     }
   };
 
+  const handleRedoPodcastLine = async (turnIndex: number, updatedTurn: DialogueTurn) => {
+    const targetTrack =
+      resultTrack?.mode === 'dialogue' && (resultTrack.lineAudioIds?.length ?? 0) > turnIndex
+        ? resultTrack
+        : null;
+    if (!targetTrack || !targetTrack.lineAudioIds || redoingTurnIndex !== null || isGenerating) {
+      return;
+    }
+
+    setRedoingTurnIndex(turnIndex);
+    setSidebarOpen(true);
+    const hostLabel = updatedTurn.speaker === 'Marcus' ? 'Host B' : 'Host A';
+    setGenerationSteps([
+      {
+        id: 'redo-start',
+        text: `Remaking line ${turnIndex + 1} (${hostLabel})...`,
+        status: 'active',
+      },
+    ]);
+
+    try {
+      const lineVoice =
+        updatedTurn.speaker === 'Marcus'
+          ? targetTrack.secondaryVoice || (targetTrack.voice === 'Puck' ? 'Kore' : 'Puck')
+          : targetTrack.voice;
+
+      const lineResult = await generateSpeechWithRouter({
+        text: updatedTurn.line,
+        voiceId: lineVoice,
+        language: targetTrack.language,
+        deliveryStyle: targetTrack.deliveryStyle,
+        emotion: targetTrack.emotion,
+        speed: targetTrack.speed,
+        pitch: targetTrack.pitch,
+        backgroundSound: 'none',
+        backgroundVolume: 0,
+        customBgBlob: null,
+        skipBrowserFallback: true,
+        partLabelPrefix: `Line ${turnIndex + 1}`,
+        onStatusUpdate: (stepMessage) => {
+          setGenerationSteps((prev) => [
+            ...prev.map((s) => ({ ...s, status: 'done' as const })),
+            { id: `redo-${prev.length}`, text: stepMessage, status: 'active' as const },
+          ]);
+        },
+      });
+
+      if (!lineResult.blob) {
+        throw new Error(`Could not regenerate line ${turnIndex + 1}.`);
+      }
+      if (lineResult.audioUrl) revokeManagedAudioUrl(lineResult.audioUrl);
+
+      const lineKey = targetTrack.lineAudioIds[turnIndex];
+      await saveTrackAudioBlob(lineKey, lineResult.blob);
+
+      // Load all dry line blobs in order and rebuild the episode once with background music
+      const lineBlobs: Blob[] = [];
+      for (const key of targetTrack.lineAudioIds) {
+        const blob = await getTrackAudioBlob(key);
+        if (!blob) {
+          throw new Error('A saved podcast line is missing. Please regenerate the episode.');
+        }
+        lineBlobs.push(blob);
+      }
+
+      const customBgBlob = targetTrack.customBgAudioId
+        ? await getTrackAudioBlob(targetTrack.customBgAudioId)
+        : null;
+
+      const rebuilt = await rebuildDialogueTrack({
+        lineBlobs,
+        backgroundSound: targetTrack.backgroundSound,
+        backgroundVolume: targetTrack.backgroundVolume,
+        customBgBlob,
+      });
+
+      await saveTrackAudioBlob(targetTrack.id, rebuilt.blob);
+      revokeManagedAudioUrl(rebuilt.audioUrl);
+
+      const updatedTurns = [...(targetTrack.turns || [])];
+      if (updatedTurns[turnIndex]) {
+        updatedTurns[turnIndex] = updatedTurn;
+      }
+
+      const updatedTrack: BriefingTrack = {
+        ...targetTrack,
+        turns: updatedTurns,
+        scriptText: updatedTurns.map((t) => `${t.speaker}: ${t.line}`).join('\n\n'),
+        durationSec: rebuilt.durationSec,
+        byteLength: rebuilt.blob.size,
+        mimeType: rebuilt.blob.type || 'audio/wav',
+        providerUsed: lineResult.providerUsed,
+        usedBrowserFallback: false,
+      };
+
+      setResultTrack(updatedTrack);
+      setTracks((prev) => prev.map((t) => (t.id === updatedTrack.id ? updatedTrack : t)));
+      setCurrentTrackId(updatedTrack.id);
+      await loadTrackIntoPlayer(updatedTrack, true);
+      await refreshLibraryMetrics();
+
+      setGenerationSteps((prev) => [
+        ...prev.map((s) => ({ ...s, status: 'done' as const })),
+        { id: 'redo-done', text: `Line ${turnIndex + 1} updated and episode rebuilt`, status: 'done' },
+      ]);
+      toast.success(`Updated line ${turnIndex + 1}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not remake that line.';
+      setGenerationSteps((prev) => [
+        ...prev.map((s) => ({ ...s, status: 'done' as const })),
+        { id: 'redo-err', text: msg, status: 'done' },
+      ]);
+      toast.error('Line remake failed', { description: msg });
+    } finally {
+      setRedoingTurnIndex(null);
+    }
+  };
+
+  const handleRetryResult = async (track: BriefingTrack) => {
+    if (isGenerating) return;
+    if (lastGeneratePayloadRef.current && resultTrack?.id === track.id) {
+      await handleGenerateVoice(lastGeneratePayloadRef.current);
+      return;
+    }
+    const storedBg = track.customBgAudioId ? await getTrackAudioBlob(track.customBgAudioId) : null;
+    await handleGenerateVoice({
+      mode: track.mode === 'dialogue' ? 'dialogue' : 'solo',
+      title: track.title,
+      text: track.scriptText,
+      turns: track.turns,
+      voiceId: track.voice,
+      secondaryVoiceId: track.secondaryVoice,
+      language: track.language,
+      purpose: track.purpose || 'youtube',
+      deliveryStyle: track.deliveryStyle || 'natural',
+      emotion: track.emotion || 'professional',
+      stability: 60,
+      speed: track.speed ?? 1.0,
+      pitch: track.pitch ?? 0,
+      backgroundSound: track.backgroundSound || 'none',
+      backgroundVolume: track.backgroundVolume ?? 18,
+      customBgBlob: storedBg,
+      customBgName: track.customBgName,
+    });
+  };
+
   const handleRenameTrack = (trackId: string, nextTitle: string) => {
     setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, title: nextTitle } : t)));
     setResultTrack((prev) => (prev && prev.id === trackId ? { ...prev, title: nextTitle } : prev));
@@ -767,7 +946,20 @@ export default function App() {
     toast.success('Saved to Local Library', { description: track.title });
   };
 
+  const cleanupTrackAuxAudio = async (track: BriefingTrack | undefined) => {
+    if (!track) return;
+    if (track.lineAudioIds) {
+      for (const key of track.lineAudioIds) {
+        await deleteTrackAudioKey(key);
+      }
+    }
+    if (track.customBgAudioId) {
+      await deleteTrackAudioKey(track.customBgAudioId);
+    }
+  };
+
   const handleDeleteTrack = async (trackId: string) => {
+    const doomed = tracks.find((t) => t.id === trackId);
     const remaining = tracks.filter((t) => t.id !== trackId);
     setTracks(remaining);
 
@@ -782,6 +974,7 @@ export default function App() {
 
     const activeIds = new Set(remaining.map((t) => t.id));
     await deleteTrackAudioIfUnused(trackId, activeIds);
+    await cleanupTrackAuxAudio(doomed);
     await refreshLibraryMetrics();
     toast('Clip deleted and local audio freed');
   };
@@ -794,6 +987,7 @@ export default function App() {
     await loadTrackIntoPlayer(null, false);
     for (const t of oldTracks) {
       await deleteTrackAudioIfUnused(t.id, new Set());
+      await cleanupTrackAuxAudio(t);
     }
     await refreshLibraryMetrics();
     toast('Local clips cleared');
@@ -933,11 +1127,11 @@ export default function App() {
 
       {/* Global Top Navigation Bar (Constantly Locked at Top of Workspace) */}
       <header
-        className={`relative shrink-0 z-30 h-14 border-b border-white/12 ${
+        className={`relative shrink-0 z-30 h-16 border-b border-white/12 ${
           isHome3D ? 'bg-[#070709]/92' : 'vw-glass-subtle'
         }`}
       >
-        <div className="flex h-full w-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="flex h-full w-full items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 lg:px-8">
           {/* Left: Animated Brand Logo */}
           <a
             href="/"
@@ -945,7 +1139,7 @@ export default function App() {
               e.preventDefault();
               handleNavigate('home');
             }}
-            className="vw-wave-btn flex items-center gap-2.5 rounded-lg px-2 py-1 font-display text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="vw-wave-btn inline-flex min-h-[44px] items-center gap-2 rounded-xl px-2 font-display text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0"
           >
             <VocalWaveLogo active={isGenerating || isPlaying || Boolean(playingDemoVoiceId)} size="sm" />
             <span>VocalWave</span>
@@ -954,7 +1148,7 @@ export default function App() {
           {/* Center: Primary Studio Tabs (Container-query responsive so wide sidepanel never clips nav) */}
           <nav
             aria-label="Primary studio navigation"
-            className="hidden @[820px]:flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] p-1"
+            className="hidden @[860px]:flex items-center gap-1 rounded-xl border border-white/12 bg-white/[0.04] p-1"
           >
             {PRIMARY_TABS.map((tab) => {
               const isActive = activeView === tab.id;
@@ -966,8 +1160,8 @@ export default function App() {
                     e.preventDefault();
                     handleNavigate(tab.id);
                   }}
-                  className={`vw-btn-sheen rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    isActive ? 'bg-white text-black' : 'text-[#a1a1aa] hover:text-white'
+                  className={`vw-btn-sheen inline-flex min-h-[44px] items-center justify-center rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isActive ? 'bg-white text-black' : 'text-zinc-300 hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -976,17 +1170,17 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right: SidePanel Toggle + Settings + Menu */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: SidePanel Toggle + Download App + Settings + Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSidebarOpen((prev) => !prev)}
               aria-label={sidebarOpen ? 'Close Studio Output side panel' : 'Open Studio Output side panel'}
               title={sidebarOpen ? 'Close Studio Output panel' : 'Open Studio Output panel'}
-              className={`flex size-8 items-center justify-center rounded-lg border transition-colors ${
+              className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
                 sidebarOpen
                   ? 'border-white bg-white text-black'
-                  : 'border-white/15 bg-white/[0.05] text-[#a1a1aa] hover:text-white'
+                  : 'border-white/20 bg-white/[0.06] text-zinc-200 hover:text-white'
               }`}
             >
               {sidebarOpen ? (
@@ -1003,10 +1197,10 @@ export default function App() {
               onClick={() => setSettingsOpen((prev) => !prev)}
               aria-label="Studio settings"
               aria-expanded={settingsOpen}
-              className={`flex size-8 items-center justify-center rounded-lg border transition-colors ${
+              className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
                 settingsOpen
                   ? 'border-white bg-white text-black'
-                  : 'border-[#27272a] bg-[#121215] text-[#a1a1aa] hover:text-white'
+                  : 'border-white/20 bg-[#121215] text-zinc-200 hover:text-white'
               }`}
             >
               <Settings className="size-4" />
@@ -1016,16 +1210,16 @@ export default function App() {
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
-              className="flex @[820px]:hidden size-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#121215] text-[#a1a1aa] hover:text-white"
+              className="flex @[860px]:hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-[#121215] text-zinc-200 hover:text-white"
             >
               {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
             </button>
           </div>
         </div>
 
-        {/* Drawer Navigation when workspace pane < 820px */}
+        {/* Drawer Navigation when workspace pane < 860px */}
         {mobileMenuOpen && (
-          <div className="@[820px]:hidden border-b border-white/12 bg-[#0d0d11]/95 px-4 py-3 flex flex-col gap-1">
+          <div className="@[860px]:hidden border-b border-white/15 bg-[#0d0d11]/98 px-4 py-3 flex flex-col gap-1.5">
             {PRIMARY_TABS.map((tab) => (
               <a
                 key={tab.id}
@@ -1034,10 +1228,10 @@ export default function App() {
                   e.preventDefault();
                   handleNavigate(tab.id);
                 }}
-                className={`vw-wave-btn rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                className={`vw-wave-btn inline-flex min-h-[44px] items-center rounded-xl px-4 text-sm font-medium transition-colors ${
                   activeView === tab.id
                     ? 'bg-white text-black'
-                    : 'text-[#a1a1aa] hover:text-white'
+                    : 'text-zinc-200 hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -1082,15 +1276,9 @@ export default function App() {
         className={
           isHome3D
             ? 'flex-1'
-            : 'flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 @[640px]:pt-6 pb-6'
+            : 'flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-6'
         }
       >
-        {!isHome3D && (
-          <div className="mb-5">
-            <OverallStatsMini stats={globalStats} />
-          </div>
-        )}
-
         {activeView === 'home' && (
           <Home3DLanding
             trackCount={tracks.length}
@@ -1114,9 +1302,12 @@ export default function App() {
             initialVoiceId={selectedVoiceFromCatalog}
             userPrefs={{ ...prefs, speed }}
             isGenerating={isGenerating}
+            activeEpisodeTrack={resultTrack}
+            redoingTurnIndex={redoingTurnIndex}
             playingDemoVoiceId={playingDemoVoiceId}
             onPlayDemoVoice={handlePlayDemoVoice}
             onGenerate={handleGenerateVoice}
+            onRedoPodcastLine={handleRedoPodcastLine}
           />
         )}
 
@@ -1171,32 +1362,42 @@ export default function App() {
         )}
       </main>
 
-      {/* Clean Footer Bar with bottom clearance for FloatingPlayer */}
-      <footer className="relative z-10 w-full px-4 sm:px-6 lg:px-8 pt-8 pb-36">
-        <div className="flex flex-col @[640px]:flex-row @[640px]:items-center justify-between gap-4 border-t border-white/12 pt-6 text-xs text-[#a1a1aa]">
-          <p>
-            VocalWave Studio ·{' '}
+      {/* Clean Footer Bar with dynamic clearance only when player floats over content */}
+      <footer
+        className={`relative z-10 w-full px-4 sm:px-6 lg:px-8 pt-8 transition-[padding] duration-200 ${
+          !currentTrack
+            ? 'pb-10'
+            : (prefs.playerLayout || 'center') === 'corner'
+              ? 'pb-28'
+              : isHome3D
+                ? 'pb-28 sm:pb-48'
+                : 'pb-8'
+        }`}
+      >
+        <div className="flex flex-col @[680px]:flex-row @[680px]:items-center justify-between gap-4 border-t border-white/15 pt-5 text-xs text-zinc-300">
+          <p className="flex flex-wrap items-center gap-1">
+            <span>VocalWave ·</span>
             <a
               href="/dev"
               onClick={(e) => {
                 e.preventDefault();
                 handleNavigate('dev');
               }}
-              className="vw-wave-btn rounded px-1.5 py-0.5 text-zinc-300 hover:text-white transition-colors"
+              className="vw-wave-btn inline-flex min-h-[44px] items-center rounded-lg px-2 text-zinc-200 hover:text-white transition-colors"
             >
-              Developed by Team Terminators in Pakistan
+              Created by Atif Ubed · Team Terminators
             </a>
           </p>
 
-          <nav aria-label="Footer links" className="flex flex-wrap items-center gap-3">
+          <nav aria-label="Footer links" className="flex flex-wrap items-center gap-1">
             <a
               href="/policy"
               onClick={(e) => {
                 e.preventDefault();
                 handleNavigate('policy');
               }}
-              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
-                activeView === 'policy' ? 'text-white' : 'hover:text-white'
+              className={`vw-wave-btn inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-3 transition-colors ${
+                activeView === 'policy' ? 'text-white font-medium' : 'text-zinc-300 hover:text-white'
               }`}
             >
               Policy
@@ -1207,8 +1408,8 @@ export default function App() {
                 e.preventDefault();
                 handleNavigate('support');
               }}
-              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
-                activeView === 'support' ? 'text-white' : 'hover:text-white'
+              className={`vw-wave-btn inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-3 transition-colors ${
+                activeView === 'support' ? 'text-white font-medium' : 'text-zinc-300 hover:text-white'
               }`}
             >
               Support
@@ -1219,8 +1420,8 @@ export default function App() {
                 e.preventDefault();
                 handleNavigate('documentation');
               }}
-              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
-                activeView === 'documentation' ? 'text-white' : 'hover:text-white'
+              className={`vw-wave-btn inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-3 transition-colors ${
+                activeView === 'documentation' ? 'text-white font-medium' : 'text-zinc-300 hover:text-white'
               }`}
             >
               Documentation
@@ -1231,8 +1432,8 @@ export default function App() {
                 e.preventDefault();
                 handleNavigate('dev');
               }}
-              className={`vw-wave-btn rounded px-2 py-1 transition-colors ${
-                activeView === 'dev' ? 'text-white' : 'hover:text-white'
+              className={`vw-wave-btn inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-3 transition-colors ${
+                activeView === 'dev' ? 'text-white font-medium' : 'text-zinc-300 hover:text-white'
               }`}
             >
               Developers
@@ -1252,6 +1453,7 @@ export default function App() {
         volume={volume}
         playerLayout={prefs.playerLayout || 'center'}
         overWebGL={isHome3D}
+        docked={!isHome3D && (prefs.playerLayout || 'center') === 'center'}
         dockedRightPx={dockedRightPx}
         onTogglePlay={handleTogglePlay}
         onSeek={handleSeek}
@@ -1286,6 +1488,7 @@ export default function App() {
         }}
         onRenameResult={handleRenameTrack}
         onSaveToLibrary={handleSaveResultToLibrary}
+        onRetryResult={handleRetryResult}
       />
     </div>
   );

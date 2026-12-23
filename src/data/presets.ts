@@ -22,6 +22,7 @@ export const LANGUAGE_OPTIONS: { value: LanguageCode; label: string; nativeName:
   { value: 'hi-IN', label: 'Hindi', nativeName: 'हिन्दी' },
   { value: 'ar-XA', label: 'Arabic', nativeName: 'العربية' },
   { value: 'tr-TR', label: 'Turkish', nativeName: 'Türkçe' },
+  { value: 'ur-PK', label: 'Urdu', nativeName: 'اردو' },
 ];
 
 export const CATEGORY_OPTIONS: { value: BriefingCategory; label: string }[] = [

@@ -21,7 +21,7 @@
     height: 100%;
     height: 100dvh;
     overflow: hidden;
-    touch-action: manipulation;
+    touch-action: pan-x pan-y;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     overscroll-behavior: none;
@@ -31,14 +31,19 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
+    touch-action: pan-y;
   }
 
-  @media (pointer: coarse) {
+  @media (max-width: 767px), (pointer: coarse) {
     input:not([type="range"]),
     textarea,
     select {
-      font-size: 16px;
+      font-size: 16px !important;
     }
+  }
+
+  input[type="range"] {
+    touch-action: none;
   }
 
   h1,

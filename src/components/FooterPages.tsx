@@ -118,7 +118,7 @@ export function SupportPage({ onOpenDocs }: { onOpenDocs: () => void }) {
         <button
           type="button"
           onClick={onOpenDocs}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3.5 py-2 text-xs font-medium text-white hover:border-white/40 transition-colors"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-4 py-2 text-xs font-medium text-white hover:border-white/40 transition-colors"
         >
           Read Documentation
           <ArrowRight className="size-3.5" />
@@ -156,7 +156,7 @@ export function SupportPage({ onOpenDocs }: { onOpenDocs: () => void }) {
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             aria-label="Feedback topic"
-            className="rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
+            className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white outline-none focus:border-white/40"
           >
             <option value="Voice Synthesis">Voice Synthesis</option>
             <option value="Video Voiceovers">Video Voiceovers</option>
@@ -172,18 +172,18 @@ export function SupportPage({ onOpenDocs }: { onOpenDocs: () => void }) {
             }}
             placeholder="Describe what happened or what you would like improved..."
             aria-label="Feedback details"
-            className="rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+            className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/40"
           />
         </div>
 
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-[#a1a1aa]">
+          <span className="text-xs text-zinc-300">
             {submitted ? 'Feedback recorded — thank you.' : 'No account required.'}
           </span>
           <button
             type="submit"
             disabled={!message.trim()}
-            className="rounded-lg bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors"
+            className="min-h-[44px] rounded-lg bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors"
           >
             Submit Note
           </button>
@@ -258,7 +258,7 @@ export function DocumentationPage() {
 
       <section className="vw-glass rounded-2xl p-5 space-y-3">
         <h2 className="text-base font-semibold text-white">
-          Multi-Provider Failover &amp; Circuit-Breaker Pipeline
+          Automatic Backup Voices
         </h2>
         <p className="text-xs sm:text-sm text-[#a1a1aa] leading-relaxed">
           Requests flow through an ordered waterfall in{' '}
@@ -292,7 +292,7 @@ export function DocumentationPage() {
           <button
             type="button"
             onClick={handleCopyCurl}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 py-2 text-xs font-medium text-zinc-200 hover:border-white/40 hover:text-white transition-colors"
           >
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
             {copied ? 'Copied' : 'Copy cURL'}

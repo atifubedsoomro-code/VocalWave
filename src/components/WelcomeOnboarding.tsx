@@ -547,7 +547,7 @@ export function WelcomeOnboarding({
                 onBlur={() => window.scrollTo(0, 0)}
                 placeholder="Tell us where you heard about VocalWave..."
                 aria-label="Other referral source"
-                className="w-full max-w-sm border-b border-white/25 bg-transparent pb-2.5 text-center font-display text-base text-white placeholder:text-zinc-600 outline-none focus:border-white transition-colors"
+                className="w-full max-w-sm border-b border-white/25 bg-transparent pb-2.5 text-center font-display text-base text-white placeholder:text-zinc-400 outline-none focus:border-white transition-colors"
               />
             )}
 
@@ -555,7 +555,7 @@ export function WelcomeOnboarding({
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="text-xs text-zinc-500 hover:text-white transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-3 text-xs text-zinc-300 hover:text-white transition-colors"
               >
                 Back
               </button>
@@ -567,7 +567,7 @@ export function WelcomeOnboarding({
                   window.scrollTo(0, 0);
                   setStep(3);
                 }}
-                className="!h-9 !text-xs"
+                className="!text-xs"
               />
             </div>
           </div>
@@ -579,7 +579,7 @@ export function WelcomeOnboarding({
               <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
                 Default voice
               </h1>
-              <p className="text-xs sm:text-sm text-zinc-500">
+              <p className="text-xs sm:text-sm text-zinc-300">
                 Change anytime in Studio Settings.
               </p>
             </div>
@@ -598,16 +598,16 @@ export function WelcomeOnboarding({
                         setSecondaryVoice(fallback);
                       }
                     }}
-                    className={`vw-btn-sheen rounded-xl border px-3 py-3 text-left transition-colors ${
+                    className={`vw-btn-sheen min-h-[44px] rounded-xl border px-3 py-3 text-left transition-colors ${
                       selected
                         ? 'border-white bg-white text-black'
-                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/45 hover:text-white'
+                        : 'border-white/15 bg-transparent text-zinc-200 hover:border-white/45 hover:text-white'
                     }`}
                   >
                     <div className="font-display text-sm font-medium">{item.name}</div>
                     <div
-                      className={`mt-0.5 text-[11px] truncate ${
-                        selected ? 'text-black/65' : 'text-zinc-500'
+                      className={`mt-0.5 text-xs truncate ${
+                        selected ? 'text-black/75' : 'text-zinc-300'
                       }`}
                     >
                       {item.tone}
@@ -617,13 +617,13 @@ export function WelcomeOnboarding({
               })}
             </div>
 
-            <label className="w-full max-w-xs flex items-center justify-between gap-4 border-b border-white/15 pb-2 text-xs text-zinc-500">
+            <label className="w-full max-w-xs flex items-center justify-between gap-4 border-b border-white/15 pb-2 text-xs text-zinc-300">
               <span>Podcast co-host</span>
               <select
                 value={secondaryVoice}
                 onChange={(e) => setSecondaryVoice(e.target.value as GeminiVoice)}
                 aria-label="Default podcast co-host voice"
-                className="bg-black text-white text-xs font-medium outline-none cursor-pointer text-right"
+                className="min-h-[44px] bg-black text-white text-xs font-medium outline-none cursor-pointer text-right"
               >
                 {VOICE_CATALOG.map((item) => (
                   <option key={item.id} value={item.id} className="bg-black text-white">
@@ -637,7 +637,7 @@ export function WelcomeOnboarding({
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="text-xs text-zinc-500 hover:text-white transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-3 text-xs text-zinc-300 hover:text-white transition-colors"
               >
                 Back
               </button>
@@ -648,7 +648,7 @@ export function WelcomeOnboarding({
                   window.scrollTo(0, 0);
                   setStep(4);
                 }}
-                className="!h-9 !text-xs"
+                className="!text-xs"
               />
             </div>
           </div>
@@ -660,7 +660,7 @@ export function WelcomeOnboarding({
               <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
                 Default language
               </h1>
-              <p className="text-xs sm:text-sm text-zinc-500">
+              <p className="text-xs sm:text-sm text-zinc-300">
                 Pre-selected each time you open the generator.
               </p>
             </div>
@@ -673,16 +673,16 @@ export function WelcomeOnboarding({
                     key={opt.value}
                     type="button"
                     onClick={() => setLanguage(opt.value)}
-                    className={`vw-btn-sheen rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    className={`vw-btn-sheen min-h-[44px] rounded-xl border px-3 py-2.5 text-left transition-colors ${
                       selected
                         ? 'border-white bg-white text-black'
-                        : 'border-white/15 bg-transparent text-zinc-300 hover:border-white/45 hover:text-white'
+                        : 'border-white/15 bg-transparent text-zinc-200 hover:border-white/45 hover:text-white'
                     }`}
                   >
                     <div className="text-xs sm:text-sm font-medium truncate">{opt.nativeName}</div>
                     <div
-                      className={`text-[11px] truncate ${
-                        selected ? 'text-black/65' : 'text-zinc-500'
+                      className={`text-xs truncate ${
+                        selected ? 'text-black/75' : 'text-zinc-300'
                       }`}
                     >
                       {opt.label}
@@ -696,7 +696,7 @@ export function WelcomeOnboarding({
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="text-xs text-zinc-500 hover:text-white transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-3 text-xs text-zinc-300 hover:text-white transition-colors"
               >
                 Back
               </button>
@@ -707,7 +707,7 @@ export function WelcomeOnboarding({
                   window.scrollTo(0, 0);
                   setStep(5);
                 }}
-                className="!h-9 !text-xs"
+                className="!text-xs"
               />
             </div>
           </div>
@@ -719,14 +719,14 @@ export function WelcomeOnboarding({
               <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
                 Default studio feel
               </h1>
-              <p className="text-xs sm:text-sm text-zinc-500">
+              <p className="text-xs sm:text-sm text-zinc-300">
                 Keep it light now — adjust per track anytime.
               </p>
             </div>
 
             <div className="w-full space-y-5 text-left">
               <div className="space-y-2 text-center">
-                <div className="text-[11px] uppercase tracking-[0.14em] text-zinc-500">
+                <div className="text-xs uppercase tracking-[0.14em] text-zinc-300">
                   Delivery style
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
@@ -737,10 +737,10 @@ export function WelcomeOnboarding({
                         key={opt.value}
                         type="button"
                         onClick={() => setDeliveryStyle(opt.value)}
-                        className={`vw-btn-sheen rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                        className={`vw-btn-sheen min-h-[44px] rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
                           selected
                             ? 'border-white bg-white text-black'
-                            : 'border-white/20 bg-transparent text-zinc-300 hover:border-white/50 hover:text-white'
+                            : 'border-white/20 bg-transparent text-zinc-200 hover:border-white/50 hover:text-white'
                         }`}
                       >
                         {opt.label}
@@ -751,7 +751,7 @@ export function WelcomeOnboarding({
               </div>
 
               <div className="space-y-2 text-center">
-                <div className="text-[11px] uppercase tracking-[0.14em] text-zinc-500">
+                <div className="text-xs uppercase tracking-[0.14em] text-zinc-300">
                   Emotion
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
@@ -762,10 +762,10 @@ export function WelcomeOnboarding({
                         key={opt.value}
                         type="button"
                         onClick={() => setEmotion(opt.value)}
-                        className={`vw-btn-sheen rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                        className={`vw-btn-sheen min-h-[44px] rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
                           selected
                             ? 'border-white bg-white text-black'
-                            : 'border-white/20 bg-transparent text-zinc-300 hover:border-white/50 hover:text-white'
+                            : 'border-white/20 bg-transparent text-zinc-200 hover:border-white/50 hover:text-white'
                         }`}
                       >
                         {opt.label}
@@ -775,13 +775,13 @@ export function WelcomeOnboarding({
                 </div>
               </div>
 
-              <label className="w-full flex items-center justify-between gap-4 border-b border-white/15 pb-2.5 text-xs text-zinc-500">
+              <label className="w-full flex items-center justify-between gap-4 border-b border-white/15 pb-2.5 text-xs text-zinc-300">
                 <span>Background sound</span>
                 <select
                   value={backgroundSound}
                   onChange={(e) => setBackgroundSound(e.target.value as BackgroundSound)}
                   aria-label="Default background sound"
-                  className="bg-black text-white text-xs font-medium outline-none cursor-pointer text-right max-w-[60%]"
+                  className="min-h-[44px] bg-black text-white text-xs font-medium outline-none cursor-pointer text-right max-w-[60%]"
                 >
                   {BACKGROUND_SOUND_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value} className="bg-black text-white">
@@ -794,7 +794,7 @@ export function WelcomeOnboarding({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 <label className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-zinc-500">Stability</span>
+                    <span className="text-zinc-300">Stability</span>
                     <span className="font-mono text-white">{stability}%</span>
                   </div>
                   <input
@@ -810,7 +810,7 @@ export function WelcomeOnboarding({
 
                 <label className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-zinc-500">Speed</span>
+                    <span className="text-zinc-300">Speed</span>
                     <span className="font-mono text-white">{speed.toFixed(2)}x</span>
                   </div>
                   <input
@@ -830,7 +830,7 @@ export function WelcomeOnboarding({
               <button
                 type="button"
                 onClick={() => setStep(4)}
-                className="text-xs text-zinc-500 hover:text-white transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-3 text-xs text-zinc-300 hover:text-white transition-colors"
               >
                 Back
               </button>
@@ -841,7 +841,7 @@ export function WelcomeOnboarding({
                   window.scrollTo(0, 0);
                   setStep(6);
                 }}
-                className="!h-9 !text-xs"
+                className="!text-xs"
               />
             </div>
           </div>
@@ -853,7 +853,7 @@ export function WelcomeOnboarding({
               <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-white">
                 Player position
               </h1>
-              <p className="text-xs sm:text-sm text-zinc-500">
+              <p className="text-xs sm:text-sm text-zinc-300">
                 Both include live word-by-word captions.
               </p>
             </div>
@@ -908,8 +908,8 @@ export function WelcomeOnboarding({
                     </div>
                     <div className="font-display text-sm font-medium">{opt.title}</div>
                     <div
-                      className={`mt-0.5 text-[11px] leading-snug ${
-                        selected ? 'text-black/65' : 'text-zinc-500'
+                      className={`mt-0.5 text-xs leading-snug ${
+                        selected ? 'text-black/75' : 'text-zinc-300'
                       }`}
                     >
                       {opt.desc}
@@ -923,7 +923,7 @@ export function WelcomeOnboarding({
               <button
                 type="button"
                 onClick={() => setStep(5)}
-                className="text-xs text-zinc-500 hover:text-white transition-colors"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-3 text-xs text-zinc-300 hover:text-white transition-colors"
               >
                 Back
               </button>
@@ -931,7 +931,7 @@ export function WelcomeOnboarding({
                 label="Next"
                 icon={<ArrowRight className="size-4" />}
                 onClick={triggerWelcomeSynthesis}
-                className="!h-9 !text-xs"
+                className="!text-xs"
               />
             </div>
           </div>
@@ -973,7 +973,7 @@ export function WelcomeOnboarding({
                         ? 'Pause welcome audio'
                         : 'Play welcome audio'
                   }
-                  className="shrink-0 flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-75"
+                  className="shrink-0 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-75"
                 >
                   {isSynthesizing && !welcomeReady ? (
                     <LoadingWaveInline tone="dark" />
@@ -983,7 +983,7 @@ export function WelcomeOnboarding({
                     <Play className="size-4 fill-current ml-0.5" />
                   )}
                 </button>
-                <span className="inline-flex items-center gap-1.5 max-w-[calc(100vw-6.5rem)] text-[11px] font-mono text-zinc-300">
+                <span className="inline-flex items-center gap-1.5 max-w-[calc(100vw-6.5rem)] text-xs font-mono text-zinc-200">
                   <Volume2 className="size-3.5 text-white/75 shrink-0" />
                   <span className="truncate">{statusLabel || 'Charon · Ocean Surf Waves'}</span>
                 </span>

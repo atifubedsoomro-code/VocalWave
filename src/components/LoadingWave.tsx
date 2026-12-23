@@ -140,7 +140,7 @@ export function LoadingWave({
         aria-hidden="true"
       />
       {label && (
-        <span className="font-mono text-[11px] tracking-wide text-zinc-400">
+        <span className="font-mono text-xs tracking-wide text-zinc-300">
           {label}
         </span>
       )}

@@ -33,7 +33,7 @@ export function SplitActionButton({
     <button
       type="button"
       data-no-wave="true"
-      className={`vw-btn-split h-10 rounded-lg pl-4 pr-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-40 ${surface} ${successStyle} ${className}`}
+      className={`vw-btn-split min-h-[44px] rounded-lg pl-4 pr-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-40 ${surface} ${successStyle} ${className}`}
       {...props}
     >
       <span className="vw-btn-split-label">{label}</span>
@@ -77,7 +77,7 @@ export function InteractiveCtaButton({
     <button
       type="button"
       data-no-wave="true"
-      className={`vw-btn-cta py-1.5 pl-2 pr-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-40 ${surface} ${className}`}
+      className={`vw-btn-cta min-h-[44px] py-2 pl-2 pr-4 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-40 ${surface} ${className}`}
       {...props}
     >
       <span className={`vw-cta-orb size-7 shrink-0 ${orbSurface}`} aria-hidden="true">

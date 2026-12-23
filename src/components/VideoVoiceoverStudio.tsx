@@ -247,10 +247,10 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
       });
 
       if (result.usedBrowserFallback || !result.audioUrl) {
-        toast('Played via Browser Fallback', {
-          description: 'Remote voice engines busy — live timeline sync requires downloadable audio.',
+        toast('Played with device voice', {
+          description: 'Cloud voices are busy right now — syncing needs downloadable audio.',
         });
-        setVoStatus('Browser speech previewed');
+        setVoStatus('Device voice previewed');
         return;
       }
 
@@ -483,7 +483,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
               type="button"
               disabled={captions.length === 0}
               onClick={() => exportCaptionsSrt(captions, videoFile?.name || 'video')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-1.5 text-xs font-mono text-white hover:border-white/40 disabled:opacity-40 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-2 text-xs font-mono text-white hover:border-white/40 disabled:opacity-40 transition-colors"
             >
               <Download className="size-3.5" />
               SRT
@@ -492,7 +492,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
               type="button"
               disabled={captions.length === 0}
               onClick={() => exportCaptionsVtt(captions, videoFile?.name || 'video')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-1.5 text-xs font-mono text-white hover:border-white/40 disabled:opacity-40 transition-colors"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-2 text-xs font-mono text-white hover:border-white/40 disabled:opacity-40 transition-colors"
             >
               <Download className="size-3.5" />
               VTT
@@ -501,7 +501,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
               type="button"
               disabled={exportingVideo}
               onClick={handleExportRenderedVideo}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
             >
               <Film className="size-3.5" />
               {exportingVideo ? exportProgressLabel || 'Rendering MP4...' : 'Export MP4'}
@@ -609,7 +609,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   type="button"
                   onClick={togglePlayBoth}
                   aria-label={isPlaying ? 'Pause video' : 'Play video'}
-                  className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors"
+                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors"
                 >
                   {isPlaying ? (
                     <Pause className="size-4 fill-current" />
@@ -618,7 +618,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   )}
                 </button>
 
-                <span className="font-mono text-xs tabular-nums text-[#a1a1aa] shrink-0">
+                <span className="font-mono text-xs tabular-nums text-zinc-300 shrink-0">
                   {formatDuration(currentTime)} / {formatDuration(videoDuration)}
                 </span>
 
@@ -642,21 +642,21 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   }}
                   title="Remove video"
                   aria-label="Remove video"
-                  className="flex size-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:text-white transition-colors"
+                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-zinc-300 hover:text-white transition-colors"
                 >
-                  <Trash2 className="size-3.5" />
+                  <Trash2 className="size-4" />
                 </button>
               </div>
 
               {splitMarkers.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[#a1a1aa]">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-300">
                   <span>Splits:</span>
                   {splitMarkers.map((s) => (
                     <button
                       key={s}
                       type="button"
                       onClick={() => handleSeek(s)}
-                      className="hover:text-white underline"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#27272a] px-2 hover:text-white hover:border-white/40"
                     >
                       {formatDuration(s)}
                     </button>
@@ -671,7 +671,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                 type="button"
                 title="Trim start and end handles"
                 onClick={() => setActiveTool(activeTool === 'trim' ? 'none' : 'trim')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
                   activeTool === 'trim'
                     ? 'bg-white text-black'
                     : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
@@ -685,7 +685,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                 type="button"
                 title="Split timeline at playhead"
                 onClick={handleSplitAtPlayhead}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs font-medium text-white hover:border-white/30 transition-colors"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 py-2 text-xs font-medium text-white hover:border-white/30 transition-colors"
               >
                 <Scissors className="size-3.5" />
                 Split
@@ -695,7 +695,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                 type="button"
                 title="Mute original video audio and balance tracks"
                 onClick={() => setActiveTool(activeTool === 'mix' ? 'none' : 'mix')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
                   activeTool === 'mix'
                     ? 'bg-white text-black'
                     : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
@@ -713,7 +713,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                 type="button"
                 title="Generate or attach AI Voiceover"
                 onClick={() => setActiveTool(activeTool === 'voice' ? 'none' : 'voice')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
                   activeTool === 'voice'
                     ? 'bg-white text-black'
                     : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
@@ -727,7 +727,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                 type="button"
                 title="Generate and style video captions"
                 onClick={() => setActiveTool(activeTool === 'captions' ? 'none' : 'captions')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
                   activeTool === 'captions'
                     ? 'bg-white text-black'
                     : 'bg-[#09090b] text-white border border-[#27272a] hover:border-white/30'
@@ -834,7 +834,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   <button
                     type="button"
                     onClick={() => setMuteOriginalAudio((m) => !m)}
-                    className="rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1 text-xs text-white hover:border-white/40"
+                    className="min-h-[44px] rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs text-white hover:border-white/40"
                   >
                     {muteOriginalAudio ? 'Unmute Video' : 'Mute Original Audio'}
                   </button>
@@ -884,7 +884,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     Sync AI Voiceover
                   </h2>
                   {voLabel && (
-                    <span className="font-mono text-[11px] text-[#a1a1aa] truncate max-w-[140px]">
+                    <span className="font-mono text-xs text-zinc-300 truncate max-w-[160px]">
                       {voLabel}
                     </span>
                   )}
@@ -930,7 +930,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   onChange={(e) => setVoScript(e.target.value)}
                   rows={4}
                   placeholder="Write voiceover script for this video..."
-                  className="cadence-scroll w-full rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+                  className="cadence-scroll w-full rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/40"
                 />
 
                 {voGenerating ? (
@@ -938,7 +938,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     <LoadingWave size="sm" label={voStatus || 'Synthesizing voiceover...'} />
                   </div>
                 ) : (
-                  voStatus && <p className="text-xs text-[#a1a1aa]">{voStatus}</p>
+                  voStatus && <p className="text-xs text-zinc-300">{voStatus}</p>
                 )}
 
                 <div className="flex flex-wrap gap-2">
@@ -946,7 +946,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     type="button"
                     disabled={voGenerating}
                     onClick={handleGenerateVoiceover}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 transition-colors whitespace-nowrap"
+                    className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 transition-colors whitespace-nowrap"
                   >
                     {voGenerating && <LoadingWaveInline tone="dark" />}
                     {voGenerating ? 'Synthesizing...' : 'Generate & Sync'}
@@ -954,7 +954,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   <button
                     type="button"
                     onClick={handleAutoGenerateCaptions}
-                    className="rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-xs font-medium text-white hover:border-white/40 transition-colors whitespace-nowrap"
+                    className="min-h-[44px] rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 py-2 text-xs font-medium text-white hover:border-white/40 transition-colors whitespace-nowrap"
                   >
                     Auto Captions
                   </button>
@@ -964,14 +964,14 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
 
             {(activeTool === 'captions' || activeTool === 'none') && (
               <div className="space-y-3.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display text-sm font-semibold text-white">
                     Captions &amp; Styling
                   </h2>
                   <button
                     type="button"
                     onClick={handleAutoGenerateCaptions}
-                    className="text-xs font-medium text-white hover:underline"
+                    className="inline-flex min-h-[44px] items-center px-2 text-xs font-medium text-white hover:underline"
                   >
                     Generate Captions
                   </button>
@@ -984,10 +984,10 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                       key={styleOpt.value}
                       type="button"
                       onClick={() => setCaptionStyle(styleOpt.value)}
-                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                      className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
                         captionStyle === styleOpt.value
                           ? 'bg-white text-black'
-                          : 'border border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:text-white'
+                          : 'border border-[#27272a] bg-[#09090b] text-zinc-300 hover:text-white'
                       }`}
                     >
                       {styleOpt.label}
@@ -997,7 +997,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
 
                 {/* Editable Timed Caption Blocks */}
                 {captions.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-[#27272a] p-4 text-center text-xs text-[#a1a1aa]">
+                  <p className="rounded-xl border border-dashed border-[#27272a] p-4 text-center text-xs text-zinc-300">
                     Click Generate Captions above to auto-time blocks from your voiceover script.
                   </p>
                 ) : (
@@ -1007,14 +1007,14 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                         key={block.id}
                         className="rounded-lg border border-[#27272a] bg-[#09090b] p-2.5 space-y-1.5"
                       >
-                        <div className="flex items-center justify-between text-[11px] font-mono text-[#a1a1aa]">
+                        <div className="flex items-center justify-between text-xs font-mono text-zinc-300">
                           <span>
                             {formatDuration(block.startSec)} → {formatDuration(block.endSec)}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleSeek(block.startSec)}
-                            className="hover:text-white"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2 hover:text-white"
                           >
                             Jump
                           </button>

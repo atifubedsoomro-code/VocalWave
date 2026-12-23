@@ -36,7 +36,7 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
     typeof body.language === 'string' && LANGUAGE_NAMES[body.language] ? body.language : 'en-US';
 
   try {
-    const mp3Buf = await synthesizeGoogleTranslateMp3Buffer(text.slice(0, 2400), language);
+    const mp3Buf = await synthesizeGoogleTranslateMp3Buffer(text.slice(0, 5000), language);
     if (!mp3Buf) {
       res.setHeader('X-VocalWave-Reason', 'backup-b-empty');
       res.status(503).json({ error: 'Backup Engine B unavailable.' });

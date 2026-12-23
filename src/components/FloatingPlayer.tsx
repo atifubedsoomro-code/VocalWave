@@ -8,10 +8,11 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  Share2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { exportTrackAudio } from '../lib/exportUtils';
+import { canShareAudioFiles, exportTrackAudio, shareTrackAudio } from '../lib/exportUtils';
 import { formatDuration, type PlayerLayout } from '../lib/offlineDb';
 import type { BriefingTrack } from '../types/briefing';
 import { toast } from './liquid-glass/glass-toast';
@@ -25,6 +26,7 @@ interface FloatingPlayerProps {
   volume: number;
   playerLayout: PlayerLayout;
   overWebGL?: boolean;
+  docked?: boolean;
   dockedRightPx?: number;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
@@ -183,6 +185,7 @@ export function FloatingPlayer({
   volume,
   playerLayout,
   overWebGL = false,
+  docked = false,
   dockedRightPx = 0,
   onTogglePlay,
   onSeek,
@@ -212,13 +215,15 @@ export function FloatingPlayer({
       .filter(({ word }) => word.chunkIndex === targetChunk);
   }, [timedWords, activeWordIdx]);
 
-  const activeSpeaker = activeWordIdx >= 0 ? timedWords[activeWordIdx]?.speaker : undefined;
+  const rawSpeaker = activeWordIdx >= 0 ? timedWords[activeWordIdx]?.speaker : undefined;
+  const activeSpeaker =
+    rawSpeaker === 'Elena' ? 'Host A' : rawSpeaker === 'Marcus' ? 'Host B' : rawSpeaker;
   const showLiveCaption = Boolean(track && activeChunk.length > 0);
 
   const handleQuickExport = async () => {
     if (!track) return;
     if (track.usedBrowserFallback) {
-      toast.error('Export unavailable in Browser Fallback mode');
+      toast.error('Export unavailable for device voice previews');
       return;
     }
     const ok = await exportTrackAudio(track);
@@ -229,6 +234,19 @@ export function FloatingPlayer({
     }
   };
 
+  const canShare = canShareAudioFiles();
+  const handleQuickShare = async () => {
+    if (!track || track.usedBrowserFallback) return;
+    const status = await shareTrackAudio(track);
+    if (status === 'error') {
+      toast.error('Could not share audio file');
+    }
+  };
+
+  if (!track) {
+    return null;
+  }
+
   const glassSurfaceClass = overWebGL ? 'vw-glass-stage' : 'vw-glass';
 
   if (playerLayout === 'corner') {
@@ -236,44 +254,34 @@ export function FloatingPlayer({
       <div
         role="region"
         aria-label="Minimal corner audio player"
-        className={`absolute bottom-3.5 right-3.5 sm:right-4 z-40 w-[min(calc(100vw-1.75rem),320px)] rounded-2xl px-3.5 py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
+        className={`absolute bottom-3 right-3 sm:right-4 z-40 w-[min(calc(100vw-1.5rem),300px)] rounded-2xl px-3 py-2 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
       >
-        <div className="flex items-center gap-2.5">
-          <div
-            aria-hidden="true"
-            className={`flex items-end gap-0.5 h-4 w-3.5 shrink-0 ${isPlaying ? 'vw-eq-active' : ''}`}
-          >
-            <span className="vw-eq-bar w-0.5 h-3 rounded-full bg-white" />
-            <span className="vw-eq-bar w-0.5 h-4 rounded-full bg-white" />
-            <span className="vw-eq-bar w-0.5 h-2 rounded-full bg-white" />
-          </div>
-
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={!track}
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="flex size-8 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-35 transition-colors shrink-0"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors shrink-0"
           >
             {isPlaying ? (
-              <Pause className="size-3.5 fill-current" />
+              <Pause className="size-4 fill-current" />
             ) : (
-              <Play className="size-3.5 fill-current ml-0.5" />
+              <Play className="size-4 fill-current ml-0.5" />
             )}
           </button>
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-white">
-              {track ? track.title : 'Player'}
+              {track.title}
             </p>
-            <div className="mt-0.5 flex items-center gap-2">
-              <div className="relative h-1 flex-1 overflow-hidden rounded-full bg-white/15">
+            <div className="mt-1 flex items-center gap-2">
+              <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
                 <div
                   className="h-full bg-white transition-[width] duration-100"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
-              <span className="font-mono text-[10px] text-[#a1a1aa] tabular-nums shrink-0">
+              <span className="font-mono text-xs text-zinc-300 tabular-nums shrink-0">
                 {formatDuration(currentTime)}
               </span>
             </div>
@@ -282,47 +290,13 @@ export function FloatingPlayer({
           <button
             type="button"
             onClick={() => onLayoutChange('center')}
-            title="Move player to bottom center"
-            aria-label="Move player to bottom center"
-            className="flex size-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-zinc-200 hover:border-white/40 hover:text-white transition-colors shrink-0"
+            title="Expand audio player"
+            aria-label="Expand audio player"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45 transition-colors shrink-0"
           >
-            <Maximize2 className="size-3.5" />
+            <Maximize2 className="size-4" />
           </button>
         </div>
-
-        {showLiveCaption && (
-          <div
-            aria-live="polite"
-            aria-label="Live highlighted caption"
-            className="mt-2 border-t border-white/10 pt-2 text-[11px] leading-relaxed flex flex-wrap items-center gap-x-1 gap-y-0.5"
-          >
-            {activeSpeaker && (
-              <span className="mr-1 font-mono text-[9px] uppercase tracking-wider text-zinc-400">
-                {activeSpeaker}
-              </span>
-            )}
-            {activeChunk.map(({ word, globalIdx }) => {
-              const isCurrent = globalIdx === activeWordIdx && (isPlaying || currentTime > 0);
-              const isPast = globalIdx < activeWordIdx;
-              return (
-                <button
-                  key={`${word.startSec}-${globalIdx}`}
-                  type="button"
-                  onClick={() => onSeek(word.startSec)}
-                  className={`cursor-pointer rounded px-0.5 transition-colors duration-100 ${
-                    isCurrent
-                      ? 'bg-white text-black font-semibold px-1'
-                      : isPast
-                        ? 'text-white/90 hover:text-white'
-                        : 'text-zinc-500 hover:text-zinc-300'
-                  }`}
-                >
-                  {word.text}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
     );
   }
@@ -332,227 +306,304 @@ export function FloatingPlayer({
       role="region"
       aria-label="Persistent audio player"
       data-docked-offset={dockedRightPx}
-      className={`@container absolute bottom-3 inset-x-3 sm:inset-x-5 lg:inset-x-6 z-40 rounded-2xl px-4 py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
+      className={
+        docked
+          ? '@container relative shrink-0 z-30 w-full border-t border-white/15 bg-[#0b0b0f]/95 backdrop-blur-xl px-3 sm:px-5 lg:px-6 py-2 sm:py-2.5'
+          : `@container absolute bottom-2.5 sm:bottom-3 inset-x-2.5 sm:inset-x-5 lg:inset-x-6 z-40 rounded-2xl px-3 sm:px-4 py-2 sm:py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`
+      }
     >
-      {/* Integrated Live Word-by-Word Highlighted Caption Strip */}
-      {showLiveCaption && (
-        <div
-          aria-live="polite"
-          aria-label="Live highlighted caption"
-          className="mb-2 flex items-center justify-center gap-2 border-b border-white/10 pb-2 text-center"
+      {/* Compact single-row mobile player (< 640px) */}
+      <div className="flex sm:hidden items-center gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors shrink-0"
         >
-          <Captions
-            className={`size-3.5 shrink-0 transition-colors ${
-              isPlaying ? 'text-white' : 'text-zinc-500'
-            }`}
-          />
-          <div className="min-w-0 flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-xs sm:text-[13px] leading-snug">
-            {activeSpeaker && (
-              <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                {activeSpeaker}:
-              </span>
-            )}
-            {activeChunk.map(({ word, globalIdx }) => {
-              const isCurrent = globalIdx === activeWordIdx && (isPlaying || currentTime > 0);
-              const isPast = globalIdx < activeWordIdx;
-              return (
-                <button
-                  key={`${word.startSec}-${globalIdx}`}
-                  type="button"
-                  onClick={() => onSeek(word.startSec)}
-                  className={`cursor-pointer rounded transition-colors duration-100 ${
-                    isCurrent
-                      ? 'bg-white text-black font-semibold px-1.5 py-0.5'
-                      : isPast
-                        ? 'text-white/90 px-0.5 hover:text-white'
-                        : 'text-zinc-500 px-0.5 hover:text-zinc-300'
-                  }`}
-                >
-                  {word.text}
-                </button>
-              );
-            })}
+          {isPlaying ? (
+            <Pause className="size-4 fill-current" />
+          ) : (
+            <Play className="size-4 fill-current ml-0.5" />
+          )}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-white">{track.title}</p>
+            <span className="font-mono text-xs text-zinc-300 tabular-nums shrink-0">
+              {formatDuration(currentTime)}
+            </span>
           </div>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 @[700px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] items-center gap-3">
-        {/* Left: Track Title, Voice Metadata & Mini Equalizer */}
-        <div className="flex items-center justify-between @[700px]:justify-start gap-3 min-w-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              aria-hidden="true"
-              className={`flex items-end gap-0.5 h-5 w-5 shrink-0 ${isPlaying ? 'vw-eq-active' : ''}`}
-            >
-              <span className="vw-eq-bar w-1 h-4 rounded-full bg-white" />
-              <span className="vw-eq-bar w-1 h-5 rounded-full bg-white" />
-              <span className="vw-eq-bar w-1 h-3 rounded-full bg-white" />
-            </div>
-
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-white">
-                {track ? track.title : 'No track loaded'}
-              </p>
-              <p className="truncate text-xs text-[#a1a1aa]">
-                {track
-                  ? `${track.voice} · ${track.language}${track.providerUsed ? ` · ${track.providerUsed}` : ''}`
-                  : 'Generate or play any voice sample'}
-              </p>
-            </div>
-          </div>
-
-          {/* Compact mini corner toggle when workspace narrower than 700px */}
-          <div className="flex @[700px]:hidden items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={!track || Boolean(track.usedBrowserFallback)}
-              onClick={handleQuickExport}
-              title="Download Audio"
-              aria-label="Download audio"
-              className="flex size-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-white hover:border-white/40 disabled:opacity-35"
-            >
-              <Download className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onLayoutChange('corner')}
-              title="Minimize player to right corner"
-              aria-label="Minimize player to right corner"
-              className="flex size-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-zinc-200 hover:text-white"
-            >
-              <Minimize2 className="size-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Center: Controls & Scrubbing Progress Bar */}
-        <div className="flex flex-col gap-1.5 min-w-0">
-          <div className="flex items-center justify-center gap-2.5">
-            <button
-              type="button"
-              disabled={!track}
-              onClick={() => onSkipBy(-5)}
-              title="Back 5s (←)"
-              aria-label="Skip back 5 seconds"
-              className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-[#a1a1aa] hover:text-white disabled:opacity-35 transition-colors"
-            >
-              <kbd className="hidden @[900px]:inline-flex items-center rounded border border-white/15 bg-white/[0.04] px-1 py-0.5 font-mono text-[9px] text-zinc-400">
-                ←
-              </kbd>
-              <RotateCcw className="size-4" />
-            </button>
-
-            <button
-              type="button"
-              disabled={!track}
-              onClick={onTogglePlay}
-              title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-35 transition-transform"
-            >
-              {isPlaying ? (
-                <Pause className="size-4 fill-current" />
-              ) : (
-                <Play className="size-4 fill-current ml-0.5" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              disabled={!track}
-              onClick={() => onSkipBy(5)}
-              title="Forward 5s (→)"
-              aria-label="Skip forward 5 seconds"
-              className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-[#a1a1aa] hover:text-white disabled:opacity-35 transition-colors"
-            >
-              <RotateCw className="size-4" />
-              <kbd className="hidden @[900px]:inline-flex items-center rounded border border-white/15 bg-white/[0.04] px-1 py-0.5 font-mono text-[9px] text-zinc-400">
-                →
-              </kbd>
-            </button>
-
-            <kbd className="hidden @[900px]:inline-flex items-center rounded border border-white/15 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400 ml-1">
-              Space
-            </kbd>
-          </div>
-
-          <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-[#a1a1aa]">
-            <span className="w-10 text-right shrink-0">{formatDuration(currentTime)}</span>
-            <input
-              type="range"
-              min={0}
-              max={safeDuration}
-              step={0.1}
-              disabled={!track}
-              value={Math.min(currentTime, safeDuration)}
-              onChange={(e) => onSeek(Number(e.target.value))}
-              aria-label="Seek audio position"
-              style={{
-                background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.16) ${progressPct}%)`,
-              }}
-              className="h-1 flex-1 cursor-pointer appearance-none rounded-full accent-white disabled:opacity-40"
-            />
-            <span className="w-10 shrink-0">{formatDuration(track ? safeDuration : 0)}</span>
-          </div>
-        </div>
-
-        {/* Right: Speed, Volume, Export & Mini Corner Collapse Button */}
-        <div className="hidden @[700px]:flex items-center justify-end gap-2 shrink-0">
-          <div className="flex items-center rounded-lg border border-white/15 bg-black/40 p-0.5">
-            {SPEED_OPTIONS.map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => onSpeedChange(opt)}
-                className={`px-2 py-1 text-[11px] font-mono rounded-md transition-colors ${
-                  speed === opt ? 'bg-white text-black font-semibold' : 'text-[#a1a1aa] hover:text-white'
-                }`}
-              >
-                {opt}x
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onVolumeChange(volume > 0 ? 0 : 0.9)}
-            aria-label={volume === 0 ? 'Unmute' : 'Mute'}
-            className="flex size-8 items-center justify-center rounded-lg text-[#a1a1aa] hover:text-white transition-colors"
-          >
-            {volume === 0 ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
-          </button>
-
           <input
             type="range"
             min={0}
-            max={1}
-            step={0.05}
-            value={volume}
-            onChange={(e) => onVolumeChange(Number(e.target.value))}
-            aria-label="Volume"
-            className="w-16 h-1 cursor-pointer appearance-none rounded-full bg-white/20 accent-white"
+            max={safeDuration}
+            step={0.1}
+            value={Math.min(currentTime, safeDuration)}
+            onChange={(e) => onSeek(Number(e.target.value))}
+            aria-label="Seek audio position"
+            style={{
+              background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
+            }}
+            className="mt-1.5 h-1.5 w-full cursor-pointer appearance-none rounded-full accent-white"
           />
+        </div>
 
+        <button
+          type="button"
+          disabled={Boolean(track.usedBrowserFallback)}
+          onClick={handleQuickExport}
+          title="Download Audio"
+          aria-label="Download audio"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45 disabled:opacity-40 shrink-0"
+        >
+          <Download className="size-4" />
+        </button>
+        {canShare && !track.usedBrowserFallback && (
           <button
             type="button"
-            disabled={!track || Boolean(track.usedBrowserFallback)}
-            onClick={handleQuickExport}
-            title="Download Audio"
-            aria-label="Download audio"
-            className="flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-white hover:border-white/40 disabled:opacity-35 transition-colors"
+            onClick={handleQuickShare}
+            title="Share Audio"
+            aria-label="Share audio"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45 shrink-0"
           >
-            <Download className="size-4" />
+            <Share2 className="size-4" />
           </button>
+        )}
+      </div>
 
-          <button
-            type="button"
-            onClick={() => onLayoutChange('corner')}
-            title="Minimize player to right corner"
-            aria-label="Minimize player to right corner"
-            className="flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-[#a1a1aa] hover:border-white/40 hover:text-white transition-colors"
+      {/* Desktop / tablet full player (>= 640px) with Live Word-by-Word Highlighted Captions */}
+      <div className="hidden sm:block">
+        {showLiveCaption && (
+          <div
+            aria-live="polite"
+            aria-label="Live highlighted caption"
+            className="mb-2 flex items-center justify-center gap-2 border-b border-white/12 pb-2 text-center"
           >
-            <Minimize2 className="size-3.5" />
-          </button>
+            <Captions
+              className={`size-4 shrink-0 transition-colors ${
+                isPlaying ? 'text-white' : 'text-zinc-400'
+              }`}
+            />
+            <div className="min-w-0 flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-xs sm:text-sm leading-snug">
+              {activeSpeaker && (
+                <span className="mr-1 font-mono text-xs uppercase tracking-wider text-zinc-300">
+                  {activeSpeaker}:
+                </span>
+              )}
+              {activeChunk.map(({ word, globalIdx }) => {
+                const isCurrent = globalIdx === activeWordIdx && (isPlaying || currentTime > 0);
+                const isPast = globalIdx < activeWordIdx;
+                return (
+                  <button
+                    key={`${word.startSec}-${globalIdx}`}
+                    type="button"
+                    onClick={() => onSeek(word.startSec)}
+                    className={`cursor-pointer rounded transition-colors duration-100 ${
+                      isCurrent
+                        ? 'bg-white text-black font-semibold px-1.5 py-0.5'
+                        : isPast
+                          ? 'text-white/95 px-0.5 hover:text-white'
+                          : 'text-zinc-400 px-0.5 hover:text-zinc-200'
+                    }`}
+                  >
+                    {word.text}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 @[700px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] items-center gap-3">
+          {/* Left: Track Title & Mini Equalizer */}
+          <div className="flex items-center justify-between @[700px]:justify-start gap-3 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                aria-hidden="true"
+                className={`flex items-end gap-0.5 h-5 w-5 shrink-0 ${isPlaying ? 'vw-eq-active' : ''}`}
+              >
+                <span className="vw-eq-bar w-1 h-4 rounded-full bg-white" />
+                <span className="vw-eq-bar w-1 h-5 rounded-full bg-white" />
+                <span className="vw-eq-bar w-1 h-3 rounded-full bg-white" />
+              </div>
+
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-white">
+                  {track.title}
+                </p>
+                <p className="truncate text-xs text-zinc-300">
+                  {`${track.voice} · ${track.language}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex @[700px]:hidden items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={Boolean(track.usedBrowserFallback)}
+                onClick={handleQuickExport}
+                title="Download Audio"
+                aria-label="Download audio"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45 disabled:opacity-40"
+              >
+                <Download className="size-4" />
+              </button>
+              {canShare && !track.usedBrowserFallback && (
+                <button
+                  type="button"
+                  onClick={handleQuickShare}
+                  title="Share Audio"
+                  aria-label="Share audio"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45"
+                >
+                  <Share2 className="size-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onLayoutChange('corner')}
+                title="Minimize player to corner"
+                aria-label="Minimize player to corner"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-zinc-200 hover:text-white"
+              >
+                <Minimize2 className="size-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Center: Controls & Scrubbing Progress Bar */}
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => onSkipBy(-5)}
+                title="Back 5s (←)"
+                aria-label="Skip back 5 seconds"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-2 text-zinc-300 hover:text-white transition-colors"
+              >
+                <kbd className="hidden @[960px]:inline-flex items-center rounded border border-white/20 bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs text-zinc-300">
+                  ←
+                </kbd>
+                <RotateCcw className="size-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-transform"
+              >
+                {isPlaying ? (
+                  <Pause className="size-4 fill-current" />
+                ) : (
+                  <Play className="size-4 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSkipBy(5)}
+                title="Forward 5s (→)"
+                aria-label="Skip forward 5 seconds"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-2 text-zinc-300 hover:text-white transition-colors"
+              >
+                <RotateCw className="size-4" />
+                <kbd className="hidden @[960px]:inline-flex items-center rounded border border-white/20 bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs text-zinc-300">
+                  →
+                </kbd>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-zinc-300">
+              <span className="w-11 text-right shrink-0">{formatDuration(currentTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={safeDuration}
+                step={0.1}
+                value={Math.min(currentTime, safeDuration)}
+                onChange={(e) => onSeek(Number(e.target.value))}
+                aria-label="Seek audio position"
+                style={{
+                  background: `linear-gradient(to right, #ffffff ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
+                }}
+                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full accent-white"
+              />
+              <span className="w-11 shrink-0">{formatDuration(safeDuration)}</span>
+            </div>
+          </div>
+
+          {/* Right: Speed, Volume, Export & Mini Corner Collapse Button */}
+          <div className="hidden @[700px]:flex items-center justify-end gap-1.5 shrink-0">
+            <div className="flex items-center rounded-xl border border-white/15 bg-black/45 p-0.5">
+              {SPEED_OPTIONS.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => onSpeedChange(opt)}
+                  className={`min-h-[44px] min-w-[44px] px-2 text-xs font-mono rounded-lg transition-colors ${
+                    speed === opt ? 'bg-white text-black font-semibold' : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {opt}x
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onVolumeChange(volume > 0 ? 0 : 0.9)}
+              aria-label={volume === 0 ? 'Unmute' : 'Mute'}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-zinc-300 hover:text-white transition-colors"
+            >
+              {volume === 0 ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={volume}
+              onChange={(e) => onVolumeChange(Number(e.target.value))}
+              aria-label="Volume"
+              className="w-16 h-1.5 cursor-pointer appearance-none rounded-full bg-white/25 accent-white"
+            />
+
+            <button
+              type="button"
+              disabled={Boolean(track.usedBrowserFallback)}
+              onClick={handleQuickExport}
+              title="Download Audio"
+              aria-label="Download audio"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45 disabled:opacity-40 transition-colors"
+            >
+              <Download className="size-4" />
+            </button>
+            {canShare && !track.usedBrowserFallback && (
+              <button
+                type="button"
+                onClick={handleQuickShare}
+                title="Share Audio"
+                aria-label="Share audio"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white hover:border-white/45 transition-colors"
+              >
+                <Share2 className="size-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onLayoutChange('corner')}
+              title="Minimize player to corner"
+              aria-label="Minimize player to corner"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-zinc-200 hover:border-white/45 hover:text-white transition-colors"
+            >
+              <Minimize2 className="size-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
