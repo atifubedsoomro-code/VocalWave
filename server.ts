@@ -16,10 +16,12 @@ import {
   synthesizeSpeechWithFreeFallback,
   synthesizeWeilnetWav,
 } from './server/fallbackProviders';
-import { cleanSpeechForExpressivePrimary } from './api/_lib/audioCore';
+import { cleanSpeechForExpressivePrimary, LANGUAGE_NAMES } from './api/_lib/audioCore';
 import { enforceApiGuard, sanitizeFailureReason } from './api/_lib/security';
 import dialogueHandler from './api/dialogue';
+import healthHandler from './api/health';
 import scriptHandler from './api/script';
+import ttsHandler from './api/tts';
 import backupCHandler from './api/tts/backup-c';
 import backupDHandler from './api/tts/backup-d';
 
@@ -48,22 +50,7 @@ const audioAi = new GoogleGenAI({
   },
 });
 
-const VALID_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
-
-const LANGUAGE_NAMES: Record<string, string> = {
-  'en-US': 'American English',
-  'en-GB': 'British English',
-  'es-ES': 'Spanish',
-  'fr-FR': 'French',
-  'de-DE': 'German',
-  'ja-JP': 'Japanese',
-  'ko-KR': 'Korean',
-  'pt-BR': 'Brazilian Portuguese',
-  'it-IT': 'Italian',
-  'hi-IN': 'Hindi',
-  'ar-XA': 'Arabic',
-  'tr-TR': 'Turkish',
-};
+const VALID_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr', 'Elena']);
 
 interface SynthesizeBody {
   title?: string;
@@ -527,7 +514,37 @@ async function runBriefingPipeline(
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '8mb' }));
+
+  if (!isProduction) {
+    app.use('/node_modules/.vite/deps', (_req, res, next) => {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      next();
+    });
+    app.use(['/demos', '/assets'], (_req, res, next) => {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      next();
+    });
+    app.get('/manifest.webmanifest', (_req, res) => {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.json({
+        id: '/',
+        name: 'VocalWave — AI Voice & Video Studio',
+        short_name: 'VocalWave',
+        theme_color: '#09090b',
+        background_color: '#000000',
+        display: 'standalone',
+        start_url: '/',
+        scope: '/',
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        ],
+      });
+    });
+  }
 
   const voicePreviewCache = new Map<string, string>();
   const PREVIEW_LINES: Record<string, string> = {
@@ -543,6 +560,7 @@ async function startServer() {
     'hi-IN': 'नमस्ते, मैं आपकी अगली ऑडियो ब्रीफिंग स्पष्ट आवाज़ में सुनाने के लिए तैयार हूँ।',
     'ar-XA': 'مرحبًا، أنا جاهز لسرد ملخصك القادم بجودة صوتية واضحة.',
     'tr-TR': 'Merhaba, bir sonraki özetinizi net stüdyo kalitesinde seslendirmeye hazırım.',
+    'ur-PK': 'السلام علیکم، میں آپ کا اگلا اسکرپٹ واضح اسٹوڈیو معیار میں سنانے کے لیے تیار ہوں۔',
   };
 
   app.get('/robots.txt', (req, res) => {
@@ -574,22 +592,8 @@ async function startServer() {
     res.type('application/xml').send(xml);
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      hasApiKey: Boolean(process.env.GEMINI_API_KEY),
-      freeFallbacksEnabled: true,
-      runtime: 'express',
-      endpoints: [
-        '/api/tts',
-        '/api/dialogue',
-        '/api/script',
-        '/api/tts/backup-a',
-        '/api/tts/backup-b',
-        '/api/tts/backup-c',
-        '/api/tts/backup-d',
-      ],
-    });
+  app.get('/api/health', (req, res) => {
+    healthHandler(req, res);
   });
 
   app.post('/api/voice/preview', async (req, res) => {
@@ -632,117 +636,11 @@ async function startServer() {
   });
 
   // =========================================================================
-  // Ordered Waterfall TTS Endpoints (Primary Engine, Backup A, Backup B)
+  // Ordered Waterfall TTS Endpoints
   // =========================================================================
 
   app.post('/api/tts', async (req, res) => {
-    if (
-      !enforceApiGuard(req, res, {
-        bucket: 'tts',
-        maxBodyBytes: 64 * 1024,
-        limitPerMinute: 20,
-        limitPerHour: 120,
-      })
-    ) {
-      return;
-    }
-
-    try {
-      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-      if (text.length < 2) {
-        res.status(400).json({ error: 'Provide at least 2 characters of script.' });
-        return;
-      }
-
-      if (!process.env.GEMINI_API_KEY) {
-        res.setHeader('X-VocalWave-Reason', 'no-api-key');
-        res.status(503).json({ error: 'Primary voice engine unavailable; failing over.' });
-        return;
-      }
-
-      const voice = req.body?.voice && VALID_VOICES.has(req.body.voice) ? req.body.voice : 'Kore';
-      const language =
-        req.body?.language && LANGUAGE_NAMES[req.body.language] ? req.body.language : 'en-US';
-      const deliveryStyle =
-        typeof req.body?.deliveryStyle === 'string' ? req.body.deliveryStyle : 'natural';
-      const emotion = typeof req.body?.emotion === 'string' ? req.body.emotion : 'professional';
-      const stability = Math.min(100, Math.max(0, Number(req.body?.stability ?? 60)));
-      const stabilityCue =
-        stability >= 75
-          ? 'consistent even cadence and steady pitch'
-          : stability <= 35
-            ? 'expressive vocal variation and natural emotional inflection'
-            : 'balanced natural cadence and lifelike conversational inflection';
-      const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
-      const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
-
-      const preparedText = cleanSpeechForExpressivePrimary(cleanPlainTextForSpeech(text, true)).slice(0, 3600);
-      const hasExpressiveTags =
-        /<(?:breath|laugh|chuckle|gasp|sigh)>/i.test(text) ||
-        /\|[^|]+\|/i.test(text) ||
-        deliveryStyle === 'storytelling' ||
-        emotion === 'warm' ||
-        emotion === 'excited' ||
-        emotion === 'whisper' ||
-        req.body?.autoBreathing === true;
-
-      const candidateModels = hasExpressiveTags
-        ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
-        : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
-
-      let rawBase64: string | undefined;
-      let lastModelErr: unknown = null;
-
-      for (const modelName of candidateModels) {
-        try {
-          const ttsInteraction = await audioAi.interactions.create({
-            model: modelName,
-            input: [
-              {
-                type: 'text',
-                text: preparedText,
-                annotations: [
-                  {
-                    type: 'speech_metadata',
-                    style: `${deliveryStyle}, ${emotion} studio delivery, ${stabilityCue}, natural human breathing between phrases and authentic expressive micro-reactions`,
-                  },
-                ],
-              },
-            ],
-            response_format: { type: 'audio' },
-            generation_config: { speech_config: [{ language, voice }] },
-            store: false,
-          });
-          if (ttsInteraction.output_audio?.data) {
-            rawBase64 = ttsInteraction.output_audio.data;
-            break;
-          }
-        } catch (modelErr) {
-          lastModelErr = modelErr;
-        }
-      }
-
-      if (!rawBase64) {
-        if (lastModelErr) throw lastModelErr;
-        res.setHeader('X-VocalWave-Reason', 'empty-audio-payload');
-        res.status(502).json({ error: 'Empty audio from primary engine.' });
-        return;
-      }
-
-      const finalBase64 =
-        backgroundSound !== 'none'
-          ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
-          : rawBase64;
-      const wavBuffer = Buffer.from(finalBase64, 'base64');
-      res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
-      res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
-      res.status(200).send(wavBuffer);
-    } catch (err) {
-      res.setHeader('X-VocalWave-Reason', sanitizeFailureReason(err));
-      const formatted = formatGeminiError(err);
-      res.status(formatted.status >= 400 ? formatted.status : 503).json({ error: formatted.message });
-    }
+    await ttsHandler(req, res);
   });
 
   app.post('/api/dialogue', async (req, res) => {

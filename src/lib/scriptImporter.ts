@@ -8,7 +8,21 @@ export interface ImportedScriptResult {
 }
 
 const MAX_SCRIPT_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_SOLO_CHARS = 5000;
+export const MAX_IMPORT_SCRIPT_WORDS = 20000;
+
+function trimTextToMaxWords(raw: string, maxWords: number): { text: string; truncated: boolean } {
+  if (maxWords <= 0) return { text: raw, truncated: false };
+  const wordRe = /\S+/g;
+  let count = 0;
+  let match: RegExpExecArray | null;
+  while ((match = wordRe.exec(raw)) !== null) {
+    count += 1;
+    if (count > maxWords) {
+      return { text: raw.slice(0, match.index).trimEnd(), truncated: true };
+    }
+  }
+  return { text: raw, truncated: false };
+}
 
 export const SCRIPT_FILE_ACCEPT =
   '.txt,.md,.markdown,.docx,.doc,.rtf,.html,.htm,.pdf,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword,application/rtf,text/html';
@@ -376,13 +390,14 @@ function tryDecodeLegacyDocText(buffer: ArrayBuffer): string {
 
 export async function importScriptFromFile(
   file: File,
-  options: { maxChars?: number } = {}
+  options: { maxChars?: number; maxWords?: number } = {}
 ): Promise<ImportedScriptResult> {
   if (file.size > MAX_SCRIPT_FILE_BYTES) {
     throw new Error('File must be 20 MB or smaller.');
   }
 
-  const maxChars = options.maxChars ?? MAX_SOLO_CHARS;
+  const maxChars = options.maxChars ?? 0;
+  const maxWords = options.maxWords ?? MAX_IMPORT_SCRIPT_WORDS;
   const lowerName = file.name.toLowerCase();
   let result: { text: string; removedCount: number };
   let formatLabel = 'text';
@@ -434,6 +449,11 @@ export async function importScriptFromFile(
 
   let text = result.text;
   let truncated = false;
+  if (maxWords > 0) {
+    const trimmedWords = trimTextToMaxWords(text, maxWords);
+    text = trimmedWords.text;
+    if (trimmedWords.truncated) truncated = true;
+  }
   if (maxChars > 0 && text.length > maxChars) {
     text = text.slice(0, maxChars).trimEnd();
     truncated = true;

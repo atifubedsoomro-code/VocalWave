@@ -14,11 +14,11 @@ export interface FallbackTurn {
 
 const WEILNET_VOICE_MAP: Record<string, Record<string, string>> = {
   'en-US': {
-    Kore: 'en_us_001',
+    Kore: 'en_female_emotional',
     Zephyr: 'en_us_002',
-    Puck: 'en_us_006',
-    Charon: 'en_us_007',
-    Fenrir: 'en_us_009',
+    Puck: 'en_male_cody',
+    Charon: 'en_male_narration',
+    Fenrir: 'en_us_010',
   },
   'en-GB': {
     Kore: 'en_uk_001',

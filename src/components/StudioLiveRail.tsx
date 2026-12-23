@@ -137,7 +137,7 @@ export function StudioLiveRail({
     <aside
       ref={railRef}
       aria-label="Quick studio controls"
-      className="relative @[760px]:sticky @[760px]:top-4 shrink-0"
+      className="relative z-20 @[760px]:sticky @[760px]:top-4 shrink-0"
     >
       {/* Attached Icon-Only Mini Rail */}
       <div className="vw-glass rounded-b-2xl rounded-t-none border-t-0 @[760px]:rounded-l-none @[760px]:rounded-r-2xl @[760px]:border-t @[760px]:border-l-0 bg-black/35">
@@ -275,7 +275,7 @@ export function StudioLiveRail({
         <div
           role="dialog"
           aria-label="Custom presets"
-          className="vw-glass absolute bottom-full right-0 mb-2 z-40 w-[min(calc(100vw-2rem),300px)] rounded-2xl border border-white/20 bg-[#0d0d12]/98 p-4 shadow-2xl space-y-3 @[760px]:bottom-0 @[760px]:right-full @[760px]:mb-0 @[760px]:mr-2"
+          className="vw-glass absolute bottom-full right-0 mb-2 z-40 w-[min(calc(100vw-2rem),300px)] rounded-2xl border border-white/20 bg-[#0d0d12]/98 p-4 shadow-2xl space-y-3 @[760px]:top-0 @[760px]:bottom-auto @[760px]:right-full @[760px]:mb-0 @[760px]:mr-2"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">

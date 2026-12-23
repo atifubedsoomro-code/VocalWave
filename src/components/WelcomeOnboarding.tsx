@@ -174,8 +174,8 @@ export function WelcomeOnboarding({
     setStep(7);
     setIsSynthesizing(true);
     setWelcomeReady(false);
-    setHasPlayedCharonOnce(false);
-    setStatusLabel('Composing Charon welcome with Ocean Surf Waves...');
+    setHasPlayedCharonOnce(true);
+    setStatusLabel('Preparing Charon welcome...');
 
     // Pre-unlock AudioContext synchronously on user click so autoplay succeeds cleanly
     try {
@@ -207,7 +207,8 @@ export function WelcomeOnboarding({
         pitch: 0,
         backgroundSound: 'ocean-waves',
         backgroundVolume: 24,
-        globalTimeoutMs: 45000,
+        attemptTimeoutMs: 6500,
+        globalTimeoutMs: 18000,
         onStatusUpdate: (msg) => setStatusLabel(msg),
       });
 
@@ -229,25 +230,22 @@ export function WelcomeOnboarding({
           setIsPlayingWelcome(true);
         } catch {
           setIsPlayingWelcome(false);
-          setStatusLabel('Tap Play to hear Charon welcome and unlock');
+          setStatusLabel('Tap Play to hear Charon, or slide below anytime');
         }
       } else {
-        // Browser speechSynthesis ran; pair with ocean surf waves and unlock once finished
         setWelcomeReady(true);
         setIsPlayingWelcome(true);
         setStatusLabel('Charon Welcome · Ocean Surf Waves');
         playBackgroundSoundDemo('ocean-waves', 24, () => {
           setIsPlayingWelcome(false);
-          setHasPlayedCharonOnce(true);
         }).catch(() => {
           setIsPlayingWelcome(false);
-          setHasPlayedCharonOnce(true);
         });
       }
     } catch {
       setIsSynthesizing(false);
       setWelcomeReady(true);
-      setStatusLabel('Tap Play to hear Ocean Surf Waves and unlock');
+      setStatusLabel('Ocean Surf Waves ready · Slide below anytime');
     }
   }, [cleanName, cleanupWelcomeAudio, resolvedPlatform]);
 
@@ -447,7 +445,7 @@ export function WelcomeOnboarding({
       role="dialog"
       aria-modal="true"
       aria-label="Welcome to VocalWave"
-      className="fixed inset-0 z-50 h-dvh w-full flex flex-col justify-between bg-black text-white overflow-hidden px-4 sm:px-6"
+      className="fixed inset-0 z-[60] h-dvh w-full flex flex-col justify-between bg-black text-white overflow-hidden px-4 sm:px-6"
     >
       <audio
         ref={audioRef}
@@ -458,6 +456,12 @@ export function WelcomeOnboarding({
           setIsPlayingWelcome(false);
           setHasPlayedCharonOnce(true);
           setStatusLabel('Charon · Slide below to explore');
+        }}
+        onError={() => {
+          setIsPlayingWelcome(false);
+          setWelcomeReady(true);
+          setHasPlayedCharonOnce(true);
+          setStatusLabel('Ocean Surf Waves ready · Slide below anytime');
         }}
       />
 
@@ -990,25 +994,31 @@ export function WelcomeOnboarding({
               </div>
             </div>
 
-            {/* Button 2 Interactive Slide-to-Explore Track (Locked until Charon completes 1 playback) */}
-            <div
-              className={`w-full max-w-sm px-2 pt-1 touch-none transition-opacity duration-300 ${
-                hasPlayedCharonOnce ? 'opacity-100' : 'opacity-45 cursor-not-allowed'
-              }`}
-            >
-              <GlassSlideToConfirm
-                size="lg"
-                threshold={0.8}
-                disabled={!hasPlayedCharonOnce}
-                fillClassName="bg-white text-black"
-                pendingLabel="Entering Studio"
-                successLabel="Welcome"
-                onConfirm={finishOnboarding}
+            {/* Interactive Slide-to-Explore Track (Always unlocked so users never get stuck) */}
+            <div className="w-full max-w-sm px-2 pt-1 flex flex-col items-center gap-2">
+              <div className="w-full touch-none">
+                <GlassSlideToConfirm
+                  size="lg"
+                  threshold={0.75}
+                  disabled={false}
+                  fillClassName="bg-white text-black"
+                  pendingLabel="Entering Studio"
+                  successLabel="Welcome"
+                  onConfirm={finishOnboarding}
+                >
+                  {hasPlayedCharonOnce || !isSynthesizing
+                    ? 'Slide to explore VocalWave'
+                    : 'Slide to enter VocalWave'}
+                </GlassSlideToConfirm>
+              </div>
+              <button
+                type="button"
+                onClick={finishOnboarding}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 px-4 text-xs text-zinc-400 hover:text-white transition-colors"
               >
-                {hasPlayedCharonOnce
-                  ? 'Slide to explore VocalWave'
-                  : 'Listen to Charon to unlock'}
-              </GlassSlideToConfirm>
+                Skip preview &amp; enter studio
+                <ArrowRight className="size-3.5" />
+              </button>
             </div>
           </div>
         )}

@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import {
   LANGUAGE_NAMES,
   cleanSpeechForExpressivePrimary,
+  concatWavBuffers,
   mixBackgroundSoundIntoWav,
   normalizeGeminiVoice,
   sanitizeBackgroundSound,
@@ -45,9 +46,9 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
   if (
     !enforceApiGuard(req, res, {
       bucket: 'dialogue',
-      maxBodyBytes: 64 * 1024,
-      limitPerMinute: 12,
-      limitPerHour: 80,
+      maxBodyBytes: 512 * 1024,
+      limitPerMinute: 18,
+      limitPerHour: 120,
     })
   ) {
     return;
@@ -73,20 +74,76 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
   const backgroundSound = sanitizeBackgroundSound(body.backgroundSound);
   const backgroundVolume = Math.min(45, Math.max(5, Number(body.backgroundVolume ?? 18)));
 
-  let failureReason = 'no-api-key';
+  const totalWords = turns.reduce(
+    (sum, t) => sum + (t.line.trim() ? t.line.trim().split(/\s+/).length : 0),
+    0
+  );
+  const exceedsPrimaryWordLimit = totalWords > 5000;
 
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      const audioAi = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        apiVersion: 'v1beta',
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
+  let failureReason = exceedsPrimaryWordLimit ? 'exceeds-primary-word-limit' : 'no-api-key';
+
+  // Gemini TTS: flash-lite solo turn join first, then flash multi-speaker dialogue
+  // Do NOT run Primary Gemini engines for scripts exceeding 5,000 words.
+  if (!exceedsPrimaryWordLimit && process.env.GEMINI_API_KEY) {
+    const audioAi = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
         },
-      });
+      },
+    });
 
+    try {
+      const liteTurnWavs: Buffer[] = [];
+      for (const turn of turns) {
+        const turnVoice = turn.speaker === 'Marcus' ? voiceB : voiceA;
+        const inter = await audioAi.interactions.create({
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text: cleanSpeechForExpressivePrimary(turn.line),
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style:
+                    turn.speaker === 'Elena'
+                      ? `Crisp, insightful lead host, ${deliveryStyle}, ${emotion} tone, natural human breathing`
+                      : `Warm, curious co-host, ${deliveryStyle}, ${emotion} tone, natural human breathing`,
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: { speech_config: [{ language, voice: turnVoice }] },
+          store: false,
+        });
+        if (!inter.output_audio?.data) {
+          throw new Error('empty-audio-payload');
+        }
+        liteTurnWavs.push(Buffer.from(inter.output_audio.data, 'base64'));
+      }
+      const joined = concatWavBuffers(liteTurnWavs);
+      if (joined) {
+        const rawBase64 = joined.toString('base64');
+        const finalBase64 =
+          backgroundSound !== 'none'
+            ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
+            : rawBase64;
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('X-VocalWave-Provider', 'Gemini Flash-Lite TTS (Primary)');
+        res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
+        res.status(200).send(Buffer.from(finalBase64, 'base64'));
+        return;
+      }
+    } catch (err) {
+      failureReason = sanitizeFailureReason(err);
+      console.warn('[api/dialogue] Gemini Flash-Lite error:', failureReason);
+    }
+
+    try {
       const interaction = await audioAi.interactions.create({
         model: 'gemini-3.8-flash-tts',
         input: turns.map((turn) => ({
@@ -122,7 +179,7 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
             ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
             : rawBase64;
         res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('X-VocalWave-Provider', 'Primary Dialogue Engine');
+        res.setHeader('X-VocalWave-Provider', 'Gemini Flash TTS (Primary)');
         res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
         res.status(200).send(Buffer.from(finalBase64, 'base64'));
         return;
@@ -130,12 +187,12 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
       failureReason = 'empty-audio-payload';
     } catch (err) {
       failureReason = sanitizeFailureReason(err);
-      console.warn('[api/dialogue] Primary dialogue error:', failureReason);
+      console.warn('[api/dialogue] Gemini Flash error:', failureReason);
     }
   }
 
-  // Multi-chunk free backup failover (concatenated MP3 turns; client mixes ambient bed if needed)
   res.setHeader('X-VocalWave-Reason', failureReason);
+
   const fallbackMp3 = await synthesizeDialogueFallbackMp3Buffer(
     turns,
     language,

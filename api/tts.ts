@@ -20,6 +20,9 @@ import {
 
 export const maxDuration = 60;
 
+const GEMINI_LITE_MODEL = 'gemini-3.8-flash-lite-tts';
+const GEMINI_FLASH_MODEL = 'gemini-3.8-flash-tts';
+
 export default async function handler(req: ServerlessReqLike, res: ServerlessResLike) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
@@ -29,9 +32,9 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
   if (
     !enforceApiGuard(req, res, {
       bucket: 'tts',
-      maxBodyBytes: 64 * 1024,
-      limitPerMinute: 20,
-      limitPerHour: 120,
+      maxBodyBytes: 512 * 1024,
+      limitPerMinute: 30,
+      limitPerHour: 240,
     })
   ) {
     return;
@@ -43,6 +46,9 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
     res.status(400).json({ error: 'Provide at least 2 characters of text.' });
     return;
   }
+
+  const wordCount = rawText.split(/\s+/).length;
+  const exceedsPrimaryWordLimit = wordCount > 5000;
 
   const rawVoice = typeof body.voice === 'string' ? body.voice : 'Kore';
   const voice = normalizeGeminiVoice(rawVoice);
@@ -61,25 +67,22 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
   const backgroundSound = sanitizeBackgroundSound(body.backgroundSound);
   const backgroundVolume = Math.min(45, Math.max(5, Number(body.backgroundVolume ?? 18)));
   const strictPrimary = body.strictPrimary === true;
+  const preferredModel =
+    body.preferredModel === GEMINI_LITE_MODEL || body.preferredModel === GEMINI_FLASH_MODEL
+      ? body.preferredModel
+      : undefined;
 
   const preparedText = cleanSpeechForExpressivePrimary(rawText).slice(0, 3600);
-  const hasExpressiveTags =
-    /<(?:breath|laugh|chuckle|gasp|sigh)>/i.test(rawText) ||
-    /\|[^|]+\|/i.test(rawText) ||
-    deliveryStyle === 'storytelling' ||
-    emotion === 'warm' ||
-    emotion === 'excited' ||
-    emotion === 'whisper' ||
-    body.autoBreathing === true;
+  const candidateModels = preferredModel
+    ? [preferredModel]
+    : [GEMINI_LITE_MODEL, GEMINI_FLASH_MODEL];
 
-  const candidateModels = hasExpressiveTags
-    ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
-    : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+  let failureReason = exceedsPrimaryWordLimit ? 'exceeds-primary-word-limit' : 'no-api-key';
+  let failureStatus = exceedsPrimaryWordLimit ? 400 : 503;
 
-  let failureReason = 'no-api-key';
-
-  // 1. Primary: Gemini TTS via server-side secret GEMINI_API_KEY
-  if (process.env.GEMINI_API_KEY) {
+  // Gemini TTS: Engine 1 (gemini-3.8-flash-lite-tts) -> Engine 2 (gemini-3.8-flash-tts)
+  // Do NOT run Primary Gemini engines for scripts exceeding 5,000 words.
+  if (!exceedsPrimaryWordLimit && process.env.GEMINI_API_KEY) {
     const audioAi = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
       apiVersion: 'v1beta',
@@ -118,40 +121,52 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
               ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
               : rawBase64;
           const buf = Buffer.from(finalBase64, 'base64');
+          const providerLabel =
+            modelName === GEMINI_LITE_MODEL
+              ? 'Gemini Flash-Lite TTS (Primary)'
+              : 'Gemini Flash TTS (Primary)';
           res.setHeader('Content-Type', 'audio/wav');
-          res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
+          res.setHeader('X-VocalWave-Provider', providerLabel);
+          res.setHeader('X-VocalWave-Model', modelName);
           res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
           res.status(200).send(buf);
           return;
         }
         failureReason = 'empty-audio-payload';
+        failureStatus = 502;
       } catch (err) {
         failureReason = sanitizeFailureReason(err);
-        console.warn(`[api/tts] Primary engine (${modelName}) error:`, failureReason);
+        if (failureReason === 'api-quota-exhausted') failureStatus = 429;
+        else if (failureReason === 'api-permission-denied' || failureReason === 'api-key-invalid')
+          failureStatus = 403;
+        else failureStatus = 503;
+        console.warn(`[api/tts] Gemini (${modelName}) error:`, failureReason);
       }
     }
   }
 
   res.setHeader('X-VocalWave-Reason', failureReason);
 
-  // When called from VocalWave's client circuit-breaker router, return 503 so
-  // Backup Engines A–D run cleanly with accurate UI status updates.
+  // When called from VocalWave's ordered client router, return explicit error status so
+  // the router advances cleanly through Kokoro -> Piper -> Backups A-D -> Browser Voice.
   if (strictPrimary) {
-    res.status(503).json({
-      error: 'Primary voice engine unavailable; failing over.',
+    res.status(failureStatus).json({
+      error: 'Gemini voice engine unavailable; failing over.',
       reason: failureReason,
     });
     return;
   }
 
-  // Direct external API / cURL callers auto-failover seamlessly inside /api/tts
-  const mp3A = await synthesizeWeilnetMp3Buffer(rawText.slice(0, 5000), language, rawVoice);
-  if (mp3A) {
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
-    res.setHeader('X-VocalWave-BgMixed', '0');
-    res.status(200).send(mp3A);
-    return;
+  // Direct external API / cURL callers auto-failover across free backup engines
+  if (language !== 'ur-PK') {
+    const mp3A = await synthesizeWeilnetMp3Buffer(rawText.slice(0, 5000), language, rawVoice);
+    if (mp3A) {
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('X-VocalWave-Provider', 'Backup Engine A');
+      res.setHeader('X-VocalWave-BgMixed', '0');
+      res.status(200).send(mp3A);
+      return;
+    }
   }
 
   const mp3B = await synthesizeGoogleTranslateMp3Buffer(rawText.slice(0, 5000), language);
@@ -172,13 +187,15 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
     return;
   }
 
-  const resD = await synthesizeBackupDAudioBuffer(rawText.slice(0, 5000), language);
-  if (resD) {
-    res.setHeader('Content-Type', resD.mimeType);
-    res.setHeader('X-VocalWave-Provider', 'Backup Engine D');
-    res.setHeader('X-VocalWave-BgMixed', '0');
-    res.status(200).send(resD.buffer);
-    return;
+  if (language !== 'ur-PK') {
+    const resD = await synthesizeBackupDAudioBuffer(rawText.slice(0, 5000), language);
+    if (resD) {
+      res.setHeader('Content-Type', resD.mimeType);
+      res.setHeader('X-VocalWave-Provider', 'Backup Engine D');
+      res.setHeader('X-VocalWave-BgMixed', '0');
+      res.status(200).send(resD.buffer);
+      return;
+    }
   }
 
   res.status(503).json({ error: 'Voice engines temporarily busy.', reason: failureReason });

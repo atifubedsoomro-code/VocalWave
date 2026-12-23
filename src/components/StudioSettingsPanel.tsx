@@ -99,13 +99,19 @@ export function StudioSettingsPanel({
     : 'max-h-[calc(100dvh-9.5rem)]';
 
   return (
-    <div
-      role="dialog"
-      aria-label="Studio settings"
-      className={`${
-        overWebGL ? 'vw-glass-stage' : 'vw-glass'
-      } cadence-scroll absolute top-16 right-4 z-[45] w-[min(92vw,340px)] ${bottomReserveClass} overflow-y-auto rounded-2xl p-4 pt-0 shadow-2xl space-y-4`}
-    >
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 z-[44] bg-black/25"
+      />
+      <div
+        role="dialog"
+        aria-label="Studio settings"
+        className={`${
+          overWebGL ? 'vw-glass-stage' : 'vw-glass'
+        } cadence-scroll absolute top-16 right-4 z-[45] w-[min(92vw,340px)] ${bottomReserveClass} overflow-y-auto rounded-2xl p-4 pt-0 shadow-2xl space-y-4`}
+      >
       <input
         ref={fileInputRef}
         type="file"
@@ -373,5 +379,6 @@ export function StudioSettingsPanel({
         )}
       </div>
     </div>
+    </>
   );
 }

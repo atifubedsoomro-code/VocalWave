@@ -446,7 +446,8 @@ export function VoiceStudioView({
     setIsImportingScript(true);
     try {
       const imported = await importScriptFromFile(file, {
-        maxChars: studioMode === 'dialogue' ? 0 : 5000,
+        maxWords: 20000,
+        maxChars: 0,
       });
 
       if (studioMode === 'dialogue') {
@@ -464,7 +465,7 @@ export function VoiceStudioView({
         setScriptText(imported.text);
         const notes: string[] = [`${imported.formatLabel}`];
         if (imported.removedCount > 0) notes.push(`skipped ${imported.removedCount} title/header lines`);
-        if (imported.truncated) notes.push('trimmed to 5,000 characters');
+        if (imported.truncated) notes.push('trimmed to 20,000 words');
         toast.success(`Imported script from ${file.name}`, {
           description: notes.join(' · '),
         });
@@ -1017,7 +1018,7 @@ export function VoiceStudioView({
   ];
 
   return (
-    <div className="flex w-full flex-col gap-6">
+    <div className="flex w-full flex-col gap-3">
       <audio
         ref={testAudioRef}
         preload="auto"
@@ -1026,19 +1027,21 @@ export function VoiceStudioView({
         onPlay={() => setTestLinePlaying(true)}
       />
 
-      {/* Focused Header (No links to other tabs) */}
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-xs font-mono tabular-nums text-[#a1a1aa]">
-            Step {step} of {WIZARD_STEPS.length} · {activeStepMeta.category}
-          </p>
+      {/* Focused Compact Header */}
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
           <h1
-            className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white"
+            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white"
             style={{ textWrap: 'balance' }}
           >
             Voice Generator
           </h1>
-          <p className="text-xs sm:text-sm text-[#a1a1aa]">{activeStepMeta.hint}</p>
+          <span className="text-xs font-mono tabular-nums text-[#a1a1aa]">
+            Step {step}/{WIZARD_STEPS.length} · {activeStepMeta.label}
+          </span>
+          <span className="hidden md:inline text-xs text-zinc-400 truncate">
+            — {activeStepMeta.hint}
+          </span>
         </div>
 
         <div className="text-right font-mono tabular-nums text-xs text-[#a1a1aa]">
@@ -1047,20 +1050,20 @@ export function VoiceStudioView({
       </header>
 
       {/* Full-Width Studio: 6-Step Wizard + Attached Mini Icon Rail */}
-      <div className="flex flex-col @[760px]:grid @[760px]:grid-cols-[minmax(0,1fr)_60px] gap-0 items-stretch @[760px]:items-start">
+      <div className="flex flex-col @[760px]:grid @[760px]:grid-cols-[minmax(0,1fr)_56px] gap-0 items-stretch @[760px]:items-start">
       <section
         aria-label="Step-by-step voice generator"
         className="vw-glass rounded-t-2xl rounded-b-none @[760px]:rounded-l-2xl @[760px]:rounded-r-none min-w-0 overflow-x-clip"
       >
         {/* Top Progress Rail */}
-        <div className="h-1.5 w-full overflow-hidden rounded-t-2xl @[760px]:rounded-tr-none bg-white/[0.08]">
+        <div className="h-1 w-full overflow-hidden rounded-t-2xl @[760px]:rounded-tr-none bg-white/[0.08]">
           <div
             className="h-full bg-white transition-all duration-300"
             style={{ width: `${progressPct}%` }}
           />
         </div>
 
-        {/* Categorized 6-Step Navigation Tabs (>= 640px) */}
+        {/* Compact Single-Row 6-Step Navigation Tabs (>= 640px) */}
         <nav
           aria-label="Voice creation steps"
           className="hidden sm:grid sm:grid-cols-6 border-b border-white/12"
@@ -1073,106 +1076,104 @@ export function VoiceStudioView({
                 key={s.num}
                 type="button"
                 onClick={() => setStep(s.num)}
-                className={`flex min-h-[52px] flex-col items-start justify-center gap-0.5 px-3 py-2.5 text-left transition-colors border-b-2 ${
+                className={`flex h-9 items-center justify-center gap-1.5 px-2 text-left transition-colors border-b-2 ${
                   isActive
                     ? 'border-white bg-white/[0.09] text-white'
                     : isDone
-                      ? 'border-transparent bg-transparent text-zinc-100 hover:bg-white/[0.05]'
-                      : 'border-transparent bg-transparent text-zinc-300 hover:text-white hover:bg-white/[0.04]'
+                      ? 'border-transparent bg-transparent text-zinc-200 hover:bg-white/[0.05]'
+                      : 'border-transparent bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.04]'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
+                <span className="inline-flex items-center font-mono text-[11px] tabular-nums shrink-0">
                   {isDone ? (
-                    <Check className="size-3.5 text-white" />
+                    <Check className="size-3 text-white" />
                   ) : (
-                    <span className={isActive ? 'text-white' : 'text-zinc-400'}>0{s.num}</span>
+                    <span className={isActive ? 'text-white' : 'text-zinc-500'}>0{s.num}</span>
                   )}
                 </span>
-                <span className="text-xs font-semibold truncate w-full">{s.label}</span>
+                <span className="text-xs font-medium truncate">{s.label}</span>
               </button>
             );
           })}
         </nav>
 
         {/* Active Step Content Area */}
-        <div className="p-4 sm:p-7 space-y-6">
+        <div className="p-3 sm:p-4 space-y-3">
           {/* STEP 1: PROJECT & FORMAT */}
           {step === 1 && (
-            <div className="space-y-7">
-              {/* Category: File Details */}
-              <div className="space-y-2">
-                <label htmlFor="vw-file-name" className="block text-sm font-semibold text-white">
-                  Name your file
-                </label>
-                <input
-                  id="vw-file-name"
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. YouTube Intro, Product Ad, Episode 04"
-                  className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-3 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-white/50"
-                />
-                <p className="text-xs text-[#a1a1aa]">
-                  Optional — if left blank, we will name it using your voice and preset.
-                </p>
-              </div>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 @md:grid-cols-2 gap-2.5 items-start">
+                {/* Category: File Details */}
+                <div className="space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label htmlFor="vw-file-name" className="text-xs font-semibold text-white">
+                      Name your file
+                    </label>
+                    <span className="text-[11px] text-zinc-400">Optional</span>
+                  </div>
+                  <input
+                    id="vw-file-name"
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. YouTube Intro, Product Ad, Episode 04"
+                    className="w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-1.5 text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none focus:border-white/50"
+                  />
+                </div>
 
-              {/* Category: Recording Format */}
-              <div className="space-y-2.5 border-t border-white/10 pt-5">
-                <h2 className="text-sm font-semibold text-white">Recording format</h2>
-                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setStudioMode('solo')}
-                    className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
-                      studioMode === 'solo'
-                        ? 'border-white bg-white/[0.08] text-white'
-                        : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30 hover:text-white'
-                    }`}
-                  >
-                    <Mic className="size-4 mt-0.5 shrink-0" />
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-white">Solo Narration</p>
-                      <p className="text-xs text-[#a1a1aa]">
-                        One studio voice for videos, ads, audiobooks, or lessons.
-                      </p>
-                    </div>
-                  </button>
+                {/* Category: Recording Format */}
+                <div className="space-y-1">
+                  <h2 className="text-xs font-semibold text-white">Recording format</h2>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStudioMode('solo')}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                        studioMode === 'solo'
+                          ? 'border-white bg-white/[0.08] text-white'
+                          : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30 hover:text-white'
+                      }`}
+                    >
+                      <Mic className="size-3.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">Solo Narration</p>
+                        <p className="text-[11px] text-zinc-400 truncate">Single voice</p>
+                      </div>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setStudioMode('dialogue')}
-                    className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
-                      studioMode === 'dialogue'
-                        ? 'border-white bg-white/[0.08] text-white'
-                        : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30 hover:text-white'
-                    }`}
-                  >
-                    <Users className="size-4 mt-0.5 shrink-0" />
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-white">Podcast Dialogue</p>
-                      <p className="text-xs text-zinc-300">
-                        Two hosts (Host A &amp; Host B) taking natural spoken turns.
-                      </p>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudioMode('dialogue')}
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                        studioMode === 'dialogue'
+                          ? 'border-white bg-white/[0.08] text-white'
+                          : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30 hover:text-white'
+                      }`}
+                    >
+                      <Users className="size-3.5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">Podcast Dialogue</p>
+                        <p className="text-[11px] text-zinc-400 truncate">Host A &amp; Host B</p>
+                      </div>
+                    </button>
+                  </div>
                 </div>
               </div>
 
               {/* Category: Grouped Use Case Presets */}
-              <div className="space-y-4 border-t border-white/10 pt-5">
+              <div className="space-y-2 border-t border-white/10 pt-2.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-white">Use case preset</h2>
-                  <span className="text-xs text-[#a1a1aa]">
+                  <h2 className="text-xs font-semibold text-white">Use case preset</h2>
+                  <span className="text-[11px] text-[#a1a1aa]">
                     Auto-sets tone, pacing, and stability
                   </span>
                 </div>
 
-                <div className="space-y-4">
+                <div className="grid grid-cols-1 @md:grid-cols-3 gap-2">
                   {PRESET_GROUPS.map((grp) => (
-                    <div key={grp.group} className="space-y-2">
-                      <p className="text-xs font-medium text-[#a1a1aa]">{grp.group}</p>
-                      <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-3 gap-2.5">
+                    <div key={grp.group} className="space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-400">{grp.group}</p>
+                      <div className="flex flex-col gap-1.5">
                         {grp.ids.map((id) => {
                           const preset = PURPOSE_PRESETS.find((p) => p.id === id);
                           if (!preset) return null;
@@ -1182,19 +1183,28 @@ export function VoiceStudioView({
                               key={preset.id}
                               type="button"
                               onClick={() => applyPurposePreset(preset.id)}
-                              className={`rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                              className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
                                 active
                                   ? 'border-white bg-white text-black'
                                   : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
                               }`}
                             >
-                              <p className="text-xs font-semibold truncate">{preset.label}</p>
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-semibold truncate">{preset.label}</p>
+                                <span
+                                  className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                                    active ? 'text-black/75' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {preset.speed.toFixed(2)}x
+                                </span>
+                              </div>
                               <p
-                                className={`mt-1 text-xs font-mono tabular-nums ${
-                                  active ? 'text-black/75' : 'text-zinc-300'
+                                className={`mt-0.5 text-[11px] truncate ${
+                                  active ? 'text-black/75' : 'text-zinc-400'
                                 }`}
                               >
-                                {preset.emotion} · {preset.deliveryStyle} · {preset.speed.toFixed(2)}x
+                                {preset.emotion} · {preset.deliveryStyle}
                               </p>
                             </button>
                           );
@@ -1209,66 +1219,66 @@ export function VoiceStudioView({
 
           {/* STEP 2: SCRIPT & TEXT */}
           {step === 2 && (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-[#a1a1aa]">
+                <div className="flex items-center gap-1.5 text-xs text-[#a1a1aa]">
                   <span className="font-semibold text-white">
-                    {studioMode === 'dialogue' ? 'Two-host dialogue turns' : 'Your spoken script'}
+                    {studioMode === 'dialogue' ? 'Podcast turns' : 'Spoken script'}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
                     {studioMode === 'dialogue'
                       ? `${dialogueTurns.length} turns`
-                      : `${wordCount} words`}
+                      : `${wordCount.toLocaleString()} words`}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     onClick={() => insertScriptCue('[0.5s]')}
-                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
+                    className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 font-mono text-[11px] text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    + 0.5s
+                    +0.5s
                   </button>
                   <button
                     type="button"
                     onClick={() => insertScriptCue('[1s]')}
-                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
+                    className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 font-mono text-[11px] text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    + 1s
+                    +1s
                   </button>
                   <button
                     type="button"
                     onClick={() => insertScriptCue('<breath>')}
                     title="Insert natural human inhale breath cue"
-                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                    className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    + Breath
+                    +Breath
                   </button>
                   <button
                     type="button"
                     onClick={() => insertScriptCue('<laugh>')}
                     title="Insert realistic human laugh cue"
-                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                    className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    + Laugh
+                    +Laugh
                   </button>
                   <button
                     type="button"
                     onClick={() => insertScriptCue('<gasp>')}
                     title="Insert realistic surprise gasp cue"
-                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                    className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    + Gasp
+                    +Gasp
                   </button>
                   <button
                     type="button"
                     onClick={() => insertScriptCue('<sigh>')}
                     title="Insert natural exhale sigh cue"
-                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                    className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    + Sigh
+                    +Sigh
                   </button>
 
                   {studioMode === 'dialogue' && (
@@ -1277,7 +1287,7 @@ export function VoiceStudioView({
                         type="button"
                         onClick={() => insertScriptCue('|yeah|')}
                         title="Insert natural listener agreement reaction"
-                        className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
+                        className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 font-mono text-[11px] text-zinc-200 hover:border-white/45 transition-colors"
                       >
                         |yeah|
                       </button>
@@ -1285,7 +1295,7 @@ export function VoiceStudioView({
                         type="button"
                         onClick={() => insertScriptCue('|mhm|')}
                         title="Insert natural conversational backchannel"
-                        className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
+                        className="h-7 rounded-md border border-[#27272a] bg-[#09090b] px-2 font-mono text-[11px] text-zinc-200 hover:border-white/45 transition-colors"
                       >
                         |mhm|
                       </button>
@@ -1298,19 +1308,19 @@ export function VoiceStudioView({
                         type="button"
                         onClick={handleWrapEmphasis}
                         title="Capitalize selected text for vocal emphasis"
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                       >
-                        <Highlighter className="size-3.5" />
+                        <Highlighter className="size-3" />
                         Emphasis
                       </button>
                       <button
                         type="button"
                         onClick={handleCleanText}
                         title="Strip markdown, bullets, and URLs from pasted text"
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                       >
-                        <Eraser className="size-3.5" />
-                        Clean Text
+                        <Eraser className="size-3" />
+                        Clean
                       </button>
                     </>
                   )}
@@ -1330,15 +1340,15 @@ export function VoiceStudioView({
                     type="button"
                     disabled={isImportingScript}
                     onClick={() => scriptFileInputRef.current?.click()}
-                    title="Import script from TXT, MD, Word (.docx/.doc), Google Docs, RTF, HTML, or PDF (titles and headers are removed automatically)"
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 disabled:opacity-50 transition-colors"
+                    title="Import up to 20,000 words from TXT, MD, Word (.docx/.doc), Google Docs, RTF, HTML, or PDF"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 disabled:opacity-50 transition-colors"
                   >
                     {isImportingScript ? (
                       <LoadingWaveInline />
                     ) : (
-                      <FileUp className="size-3.5" />
+                      <FileUp className="size-3" />
                     )}
-                    {isImportingScript ? 'Importing...' : 'Import file'}
+                    {isImportingScript ? 'Importing...' : 'Import'}
                   </button>
 
                   <button
@@ -1349,9 +1359,9 @@ export function VoiceStudioView({
                         ? 'Insert a sample two-host podcast script'
                         : 'Insert a sample script'
                     }
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                   >
-                    <Sparkles className="size-3.5" />
+                    <Sparkles className="size-3" />
                     Sample
                   </button>
 
@@ -1360,9 +1370,9 @@ export function VoiceStudioView({
                     <button
                       type="button"
                       onClick={handleUndoPolish}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-[#27272a] bg-[#09090b] px-2 text-[11px] font-medium text-zinc-200 hover:border-white/45 transition-colors"
                     >
-                      <RotateCcw className="size-3.5" />
+                      <RotateCcw className="size-3" />
                       Undo
                     </button>
                   )}
@@ -1371,64 +1381,65 @@ export function VoiceStudioView({
                     type="button"
                     disabled={polishing}
                     onClick={handlePolishScript}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-white px-2.5 text-[11px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition-colors"
                   >
                     {polishing ? (
                       <LoadingWaveInline tone="dark" />
                     ) : (
-                      <Wand2 className="size-3.5" />
+                      <Wand2 className="size-3" />
                     )}
-                    {polishing ? 'Polishing...' : 'Polish for Voice'}
+                    {polishing ? 'Polishing...' : 'Polish'}
                   </button>
                 </div>
               </div>
 
               {studioMode === 'solo' ? (
-                <div className="space-y-2.5">
+                <div className="space-y-1.5">
                   <textarea
                     ref={textareaRef}
                     value={scriptText}
                     onChange={(e) => setScriptText(e.target.value)}
-                    rows={9}
-                    maxLength={5000}
+                    rows={7}
+                    maxLength={250000}
                     dir={language === 'ur-PK' ? 'rtl' : 'ltr'}
                     aria-label="Voiceover script"
                     placeholder={
                       language === 'ur-PK'
                         ? 'اپنا اردو اسکرپٹ یہاں لکھیں یا پیسٹ کریں...'
-                        : 'Type or paste rough notes, bullet points, or a full script...'
+                        : 'Type, paste, or import up to 20,000 words (TXT, MD, Docs, Word, PDF)...'
                     }
-                    className={`cadence-scroll w-full resize-y rounded-xl border border-[#27272a] bg-[#09090b] p-4 text-sm sm:text-base leading-relaxed text-white placeholder:text-zinc-500 outline-none focus:border-white/45 ${
+                    className={`cadence-scroll w-full resize-y rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs sm:text-sm leading-relaxed text-white placeholder:text-zinc-500 outline-none focus:border-white/45 ${
                       language === 'ur-PK' ? 'text-right' : 'text-left'
                     }`}
                   />
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#a1a1aa] font-mono tabular-nums">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#a1a1aa] font-mono tabular-nums">
                     <span>
-                      {scriptText.length.toLocaleString()} / 5,000 characters · ~{estSeconds}s estimated
+                      {wordCount.toLocaleString()} / 20,000 words · ~{estSeconds}s est.
+                      {wordCount > 5000 ? ' · >5k words: cloud/local fallback mode' : ''}
                     </span>
-                    <span className="font-sans">
-                      Paste bullet points and click Polish for Voice to format automatically
+                    <span className="font-sans text-zinc-400">
+                      Files auto-strip titles &amp; headers
                     </span>
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  <div className="cadence-scroll max-h-[380px] overflow-y-auto space-y-2.5 pr-1">
+                <div className="space-y-2">
+                  <div className="cadence-scroll max-h-[260px] overflow-y-auto space-y-2 pr-1">
                     {dialogueTurns.map((turn, idx) => (
                       <div
                         key={idx}
-                        className="rounded-xl border border-[#27272a] bg-[#09090b] p-3.5 space-y-2"
+                        className="rounded-lg border border-[#27272a] bg-[#09090b] p-2.5 space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs tabular-nums text-zinc-300">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[11px] tabular-nums text-zinc-400">
                               {idx + 1}.
                             </span>
                             <select
                               aria-label={`Speaker for turn ${idx + 1}`}
                               value={turn.speaker}
                               onChange={(e) => updateTurn(idx, { speaker: e.target.value })}
-                              className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#141418] px-3 text-xs font-medium text-white outline-none"
+                              className="h-7 rounded-md border border-[#27272a] bg-[#141418] px-2 text-xs font-medium text-white outline-none"
                             >
                               <option value="Elena">Host A ({selectedVoice.name})</option>
                               <option value="Marcus">Host B ({selectedCoHost.name})</option>
@@ -1458,10 +1469,10 @@ export function VoiceStudioView({
                                   }
                                   title={`Redo line ${idx + 1}`}
                                   aria-label={`Redo podcast line ${idx + 1}`}
-                                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/25 bg-white/[0.06] text-zinc-100 hover:bg-white hover:text-black disabled:opacity-35 transition-colors"
+                                  className="flex h-7 w-7 items-center justify-center rounded-md border border-white/25 bg-white/[0.06] text-zinc-100 hover:bg-white hover:text-black disabled:opacity-35 transition-colors"
                                 >
                                   <RefreshCw
-                                    className={`size-4 ${redoingTurnIndex === idx ? 'animate-spin' : ''}`}
+                                    className={`size-3.5 ${redoingTurnIndex === idx ? 'animate-spin' : ''}`}
                                   />
                                 </button>
                               )}
@@ -1470,27 +1481,27 @@ export function VoiceStudioView({
                               disabled={idx === 0}
                               onClick={() => moveTurn(idx, -1)}
                               aria-label="Move turn up"
-                              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#27272a] text-zinc-300 hover:text-white disabled:opacity-35"
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#27272a] text-zinc-300 hover:text-white disabled:opacity-35"
                             >
-                              <ArrowUp className="size-4" />
+                              <ArrowUp className="size-3.5" />
                             </button>
                             <button
                               type="button"
                               disabled={idx === dialogueTurns.length - 1}
                               onClick={() => moveTurn(idx, 1)}
                               aria-label="Move turn down"
-                              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#27272a] text-zinc-300 hover:text-white disabled:opacity-35"
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#27272a] text-zinc-300 hover:text-white disabled:opacity-35"
                             >
-                              <ArrowDown className="size-4" />
+                              <ArrowDown className="size-3.5" />
                             </button>
                             <button
                               type="button"
                               disabled={dialogueTurns.length <= 1}
                               onClick={() => removeTurn(idx)}
                               aria-label="Remove turn"
-                              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#27272a] text-zinc-300 hover:text-red-300 disabled:opacity-35"
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#27272a] text-zinc-300 hover:text-red-300 disabled:opacity-35"
                             >
-                              <Trash2 className="size-4" />
+                              <Trash2 className="size-3.5" />
                             </button>
                           </div>
                         </div>
@@ -1507,7 +1518,7 @@ export function VoiceStudioView({
                           }}
                           onChange={(e) => updateTurn(idx, { line: e.target.value })}
                           placeholder={`What does ${turn.speaker === 'Marcus' ? 'Host B' : 'Host A'} say?`}
-                          className={`w-full resize-none rounded-lg border border-transparent bg-white/[0.04] p-2.5 text-sm text-white placeholder:text-zinc-400 outline-none focus:border-white/35 ${
+                          className={`w-full resize-none rounded-md border border-transparent bg-white/[0.04] p-2 text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none focus:border-white/35 ${
                             language === 'ur-PK' ? 'text-right' : 'text-left'
                           }`}
                         />
@@ -1520,50 +1531,45 @@ export function VoiceStudioView({
                       type="button"
                       disabled={dialogueTurns.length >= 16}
                       onClick={addTurn}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-xs font-medium text-white hover:border-white/45 disabled:opacity-40"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-white hover:border-white/45 disabled:opacity-40"
                     >
-                      <Plus className="size-4" />
+                      <Plus className="size-3.5" />
                       Add turn
                     </button>
-                    <span className="font-mono text-xs tabular-nums text-[#a1a1aa]">
-                      {wordCount} words · ~{estSeconds}s estimated
+                    <span className="font-mono text-[11px] tabular-nums text-[#a1a1aa]">
+                      {wordCount.toLocaleString()} words · ~{estSeconds}s est.
+                      {wordCount > 5000 ? ' · >5k words: primary skipped' : ''}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-400">
-                    Import a TXT, MD, Word, Docs, or PDF file and each paragraph automatically alternates between Host A and Host B (titles and headers are skipped).
-                  </p>
                 </div>
               )}
 
               {/* Persistent Pronunciation Overrides Dictionary */}
-              <div className="rounded-xl border border-[#27272a] bg-[#09090b] overflow-hidden">
+              <div className="rounded-lg border border-[#27272a] bg-[#09090b] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setDictOpen((o) => !o)}
-                  className="flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
+                  className="flex h-9 w-full items-center justify-between gap-3 px-3 text-left hover:bg-white/[0.03] transition-colors"
                 >
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <BookOpen className="size-4 text-zinc-200" />
+                    <BookOpen className="size-3.5 text-zinc-200" />
                     <span className="font-semibold text-white">Pronunciation Dictionary</span>
-                    <span className="font-mono text-xs text-zinc-300">
+                    <span className="font-mono text-[11px] text-zinc-400">
                       {pronunciations.length} rule{pronunciations.length === 1 ? '' : 's'}
                       {pronunciationPreview.replacedCount > 0
-                        ? ` · ${pronunciationPreview.replacedCount} match${pronunciationPreview.replacedCount === 1 ? '' : 'es'} active`
+                        ? ` · ${pronunciationPreview.replacedCount} active`
                         : ''}
                     </span>
                   </div>
                   {dictOpen ? (
-                    <ChevronUp className="size-4 text-zinc-300 shrink-0" />
+                    <ChevronUp className="size-3.5 text-zinc-300 shrink-0" />
                   ) : (
-                    <ChevronDown className="size-4 text-zinc-300 shrink-0" />
+                    <ChevronDown className="size-3.5 text-zinc-300 shrink-0" />
                   )}
                 </button>
 
                 {dictOpen && (
-                  <div className="border-t border-white/10 p-4 space-y-3">
-                    <p className="text-xs text-zinc-300">
-                      Automatically replace brand names or acronyms with phonetic spellings before Test Line preview, ZIP export, and voice generation. Use <span className="font-mono text-white">---</span> on its own line to split chapters for ZIP export.
-                    </p>
+                  <div className="border-t border-white/10 p-3 space-y-2.5">
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
@@ -1571,7 +1577,7 @@ export function VoiceStudioView({
                         onChange={(e) => setNewFind(e.target.value)}
                         placeholder="Word (e.g. VocalWave)"
                         aria-label="Word to replace"
-                        className="min-h-[44px] flex-1 rounded-xl border border-[#27272a] bg-[#121215] px-3 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/45"
+                        className="h-8 flex-1 rounded-lg border border-[#27272a] bg-[#121215] px-2.5 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/45"
                       />
                       <input
                         type="text"
@@ -1585,25 +1591,25 @@ export function VoiceStudioView({
                         }}
                         placeholder="Pronounce as (e.g. Voh-kuhl Wave)"
                         aria-label="Phonetic replacement"
-                        className="min-h-[44px] flex-1 rounded-xl border border-[#27272a] bg-[#121215] px-3 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/45"
+                        className="h-8 flex-1 rounded-lg border border-[#27272a] bg-[#121215] px-2.5 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/45"
                       />
                       <button
                         type="button"
                         disabled={!newFind.trim() || !newReplace.trim()}
                         onClick={handleAddPronunciation}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 shrink-0"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 shrink-0"
                       >
-                        <Plus className="size-4" />
-                        Add Rule
+                        <Plus className="size-3.5" />
+                        Add
                       </button>
                     </div>
 
                     {pronunciations.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-1.5">
                         {pronunciations.map((rule) => (
                           <span
                             key={rule.id}
-                            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/20 bg-white/[0.05] pl-3 pr-1 text-xs text-zinc-200"
+                            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/20 bg-white/[0.05] pl-2.5 pr-1 text-[11px] text-zinc-200"
                           >
                             <span className="font-medium text-white">{rule.find}</span>
                             <span className="text-zinc-400">→</span>
@@ -1612,9 +1618,9 @@ export function VoiceStudioView({
                               type="button"
                               onClick={() => handleRemovePronunciation(rule.id)}
                               aria-label={`Remove rule for ${rule.find}`}
-                              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-zinc-300 hover:text-red-300"
+                              className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 hover:text-red-300"
                             >
-                              <Trash2 className="size-3.5" />
+                              <Trash2 className="size-3" />
                             </button>
                           </span>
                         ))}
@@ -1628,53 +1634,53 @@ export function VoiceStudioView({
 
           {/* STEP 3: VOICE & LANGUAGE */}
           {step === 3 && (
-            <div className="space-y-6">
+            <div className="space-y-3.5">
               {/* Dual Host Target Switch in Podcast Dialogue Mode */}
               {studioMode === 'dialogue' && (
-                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setCastTarget('hostA')}
-                    className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                    className={`rounded-lg border px-3 py-1.5 text-left transition-colors ${
                       castTarget === 'hostA'
                         ? 'border-white bg-white/[0.09] text-white'
                         : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:border-white/30'
                     }`}
                   >
-                    <p className="text-xs text-zinc-300">Host A</p>
-                    <p className="text-sm font-semibold text-white">{selectedVoice.name}</p>
+                    <p className="text-[11px] text-zinc-400">Host A</p>
+                    <p className="text-xs font-semibold text-white truncate">{selectedVoice.name}</p>
                   </button>
                   <button
                     type="button"
                     onClick={() => setCastTarget('hostB')}
-                    className={`min-h-[44px] rounded-xl border px-4 py-3 text-left transition-colors ${
+                    className={`rounded-lg border px-3 py-1.5 text-left transition-colors ${
                       castTarget === 'hostB'
                         ? 'border-white bg-white/[0.09] text-white'
                         : 'border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-white/30'
                     }`}
                   >
-                    <p className="text-xs text-zinc-300">Host B</p>
-                    <p className="text-sm font-semibold text-white">{selectedCoHost.name}</p>
+                    <p className="text-[11px] text-zinc-400">Host B</p>
+                    <p className="text-xs font-semibold text-white truncate">{selectedCoHost.name}</p>
                   </button>
                 </div>
               )}
 
               {/* Voice Filter Tabs */}
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-white">
+                  <h2 className="text-xs font-semibold text-white">
                     {studioMode === 'dialogue'
                       ? `Select voice for ${castTarget === 'hostA' ? 'Host A' : 'Host B'}`
                       : 'Choose narrator voice'}
                   </h2>
 
-                  <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#09090b] p-1 border border-[#27272a]">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#09090b] p-0.5 border border-[#27272a]">
                     {(['All', 'Female', 'Male', 'English', 'Global'] as const).map((filter) => (
                       <button
                         key={filter}
                         type="button"
                         onClick={() => setVoiceFilter(filter)}
-                        className={`min-h-[44px] min-w-[44px] rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        className={`h-7 rounded-md px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                           voiceFilter === filter
                             ? 'bg-white text-black'
                             : 'text-zinc-300 hover:text-white'
@@ -1686,7 +1692,7 @@ export function VoiceStudioView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 @sm:grid-cols-2 @[1120px]:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 @sm:grid-cols-2 @[1120px]:grid-cols-3 gap-2">
                   {filteredVoices.map((voice) => {
                     const isPlaying = playingDemoVoiceId === voice.id;
                     const isHostA = voiceId === voice.id;
@@ -1701,7 +1707,7 @@ export function VoiceStudioView({
                     return (
                       <div
                         key={voice.id}
-                        className={`flex items-start justify-between gap-3 rounded-xl border p-4 transition-colors ${
+                        className={`flex items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
                           isSelected
                             ? 'border-white bg-white/[0.08]'
                             : 'border-[#27272a] bg-[#09090b] hover:border-white/30'
@@ -1710,12 +1716,12 @@ export function VoiceStudioView({
                         <button
                           type="button"
                           onClick={() => handleAssignVoiceCard(voice.id, voice.languageCode)}
-                          className="min-w-0 flex-1 text-left space-y-1"
+                          className="min-w-0 flex-1 text-left space-y-0.5"
                         >
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-white">{voice.name}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-white">{voice.name}</span>
                             {(isHostA || isHostB) && (
-                              <span className="text-xs text-zinc-300">
+                              <span className="text-[11px] text-zinc-300">
                                 ·{' '}
                                 {studioMode === 'dialogue'
                                   ? isHostA && isHostB
@@ -1727,10 +1733,10 @@ export function VoiceStudioView({
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-zinc-300">
+                          <p className="text-[11px] text-zinc-400 truncate">
                             {voice.gender} · {voice.accent} · {voice.tone}
                           </p>
-                          <p className="text-xs text-zinc-300 leading-relaxed pt-0.5">
+                          <p className="text-[11px] text-zinc-300 line-clamp-1">
                             {voice.description}
                           </p>
                         </button>
@@ -1742,16 +1748,16 @@ export function VoiceStudioView({
                             isPlaying ? `Pause ${voice.name} preview` : `Preview ${voice.name}`
                           }
                           title={isPlaying ? 'Stop preview' : 'Instant voice preview'}
-                          className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors ${
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
                             isPlaying
                               ? 'bg-white text-black'
                               : 'border border-white/25 bg-white/[0.06] text-white hover:bg-white hover:text-black'
                           }`}
                         >
                           {isPlaying ? (
-                            <Pause className="size-4 fill-current" />
+                            <Pause className="size-3.5 fill-current" />
                           ) : (
-                            <Play className="size-4 fill-current ml-0.5" />
+                            <Play className="size-3.5 fill-current ml-0.5" />
                           )}
                         </button>
                       </div>
@@ -1761,13 +1767,13 @@ export function VoiceStudioView({
               </div>
 
               {/* Categorized Language Selection */}
-              <div className="space-y-3 border-t border-white/10 pt-5">
-                <h2 className="text-sm font-semibold text-white">Language</h2>
-                <div className="space-y-3.5">
+              <div className="space-y-2 border-t border-white/10 pt-3">
+                <h2 className="text-xs font-semibold text-white">Language</h2>
+                <div className="space-y-2">
                   {LANGUAGE_GROUPS.map((grp) => (
-                    <div key={grp.group} className="space-y-2">
-                      <p className="text-xs text-[#a1a1aa]">{grp.group}</p>
-                      <div className="grid grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-4 gap-2">
+                    <div key={grp.group} className="space-y-1">
+                      <p className="text-[11px] text-zinc-400">{grp.group}</p>
+                      <div className="grid grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-5 gap-1.5">
                         {grp.codes.map((code) => {
                           const opt = LANGUAGE_OPTIONS.find((l) => l.value === code);
                           if (!opt) return null;
@@ -1777,7 +1783,7 @@ export function VoiceStudioView({
                               key={opt.value}
                               type="button"
                               onClick={() => setLanguage(opt.value)}
-                              className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                              className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
                                 active
                                   ? 'border-white bg-white text-black'
                                   : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
@@ -1785,8 +1791,8 @@ export function VoiceStudioView({
                             >
                               <p className="text-xs font-semibold truncate">{opt.label}</p>
                               <p
-                                className={`text-xs truncate ${
-                                  active ? 'text-black/75' : 'text-zinc-300'
+                                className={`text-[11px] truncate ${
+                                  active ? 'text-black/75' : 'text-zinc-400'
                                 }`}
                               >
                                 {opt.nativeName}
@@ -1804,17 +1810,17 @@ export function VoiceStudioView({
 
           {/* STEP 4: TONE & DELIVERY */}
           {step === 4 && (
-            <div className="space-y-7">
+            <div className="space-y-3.5">
               {/* Category: Emotion */}
-              <div className="space-y-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Emotion</h2>
-                  <p className="text-xs text-[#a1a1aa]">
-                    Sets the vocal energy and mood behind every sentence.
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-xs font-semibold text-white">Emotion</h2>
+                  <p className="text-[11px] text-[#a1a1aa]">
+                    Sets vocal energy and mood
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 @sm:grid-cols-2 @lg:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 @sm:grid-cols-3 @lg:grid-cols-5 gap-2">
                   {EMOTION_OPTIONS.map((em) => {
                     const active = emotion === em.value;
                     return (
@@ -1822,15 +1828,15 @@ export function VoiceStudioView({
                         key={em.value}
                         type="button"
                         onClick={() => setEmotion(em.value)}
-                        className={`rounded-xl border p-4 text-left transition-colors ${
+                        className={`rounded-lg border p-2.5 text-left transition-colors ${
                           active
                             ? 'border-white bg-white text-black'
                             : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
                         }`}
                       >
-                        <p className="text-sm font-semibold">{em.label}</p>
+                        <p className="text-xs font-semibold">{em.label}</p>
                         <p
-                          className={`mt-1 text-xs leading-relaxed ${
+                          className={`mt-0.5 text-[11px] leading-snug ${
                             active ? 'text-black/75' : 'text-[#a1a1aa]'
                           }`}
                         >
@@ -1843,15 +1849,15 @@ export function VoiceStudioView({
               </div>
 
               {/* Category: Delivery Style */}
-              <div className="space-y-3 border-t border-white/10 pt-5">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Delivery style</h2>
-                  <p className="text-xs text-[#a1a1aa]">
-                    Shapes the narrator rhythm and studio projection.
+              <div className="space-y-2 border-t border-white/10 pt-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-xs font-semibold text-white">Delivery style</h2>
+                  <p className="text-[11px] text-[#a1a1aa]">
+                    Shapes narrator rhythm and studio projection
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 @lg:grid-cols-4 gap-2">
                   {DELIVERY_STYLE_OPTIONS.map((ds) => {
                     const active = deliveryStyle === ds.value;
                     return (
@@ -1859,15 +1865,15 @@ export function VoiceStudioView({
                         key={ds.value}
                         type="button"
                         onClick={() => setDeliveryStyle(ds.value)}
-                        className={`rounded-xl border p-4 text-left transition-colors ${
+                        className={`rounded-lg border p-2.5 text-left transition-colors ${
                           active
                             ? 'border-white bg-white text-black'
                             : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
                         }`}
                       >
-                        <p className="text-sm font-semibold">{ds.label}</p>
+                        <p className="text-xs font-semibold">{ds.label}</p>
                         <p
-                          className={`mt-1 text-xs leading-relaxed ${
+                          className={`mt-0.5 text-[11px] leading-snug ${
                             active ? 'text-black/75' : 'text-[#a1a1aa]'
                           }`}
                         >
@@ -1880,30 +1886,30 @@ export function VoiceStudioView({
               </div>
 
               {/* Natural Human Breathing & Micro-Reactions */}
-              <div className="border-t border-white/10 pt-5">
+              <div className="border-t border-white/10 pt-3">
                 <button
                   type="button"
                   onClick={() => setAutoBreathing((v) => !v)}
-                  className={`flex min-h-[44px] w-full items-center justify-between gap-4 rounded-xl border p-4 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                     autoBreathing
                       ? 'border-white/40 bg-white/[0.07] text-white'
                       : 'border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-white/30'
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-white">Auto natural breathing</p>
-                    <p className="mt-1 text-xs text-[#a1a1aa] leading-relaxed">
-                      Blends organic inhales and conversational pauses between longer sentences alongside your manual cues.
+                    <p className="text-xs font-semibold text-white">Auto natural breathing</p>
+                    <p className="text-[11px] text-[#a1a1aa]">
+                      Blends organic inhales and conversational pauses between longer sentences.
                     </p>
                   </div>
                   <span
-                    className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                    className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                       autoBreathing ? 'bg-white' : 'bg-zinc-700'
                     }`}
                   >
                     <span
-                      className={`size-5 rounded-full transition-transform ${
-                        autoBreathing ? 'translate-x-5 bg-black' : 'translate-x-0 bg-zinc-300'
+                      className={`size-4 rounded-full transition-transform ${
+                        autoBreathing ? 'translate-x-4 bg-black' : 'translate-x-0 bg-zinc-300'
                       }`}
                     />
                   </span>
@@ -1914,9 +1920,9 @@ export function VoiceStudioView({
 
           {/* STEP 5: BACKGROUND AMBIENCE */}
           {step === 5 && (
-            <div className="space-y-5">
+            <div className="space-y-3">
               {/* Pure Voice & Upload Music Row */}
-              <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -1926,21 +1932,21 @@ export function VoiceStudioView({
                     stopBackgroundSoundDemo();
                     setPlayingBgDemo(null);
                   }}
-                  className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border p-4 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
                     backgroundSound === 'none' && !customBgBlob
                       ? 'border-white bg-white text-black'
                       : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <VolumeX className="size-4 shrink-0" />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <VolumeX className="size-3.5 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">None (Pure Voice)</p>
+                      <p className="text-xs font-semibold truncate">None (Pure Voice)</p>
                       <p
-                        className={`text-xs truncate ${
+                        className={`text-[11px] truncate ${
                           backgroundSound === 'none' && !customBgBlob
                             ? 'text-black/75'
-                            : 'text-zinc-300'
+                            : 'text-zinc-400'
                         }`}
                       >
                         Clean isolated studio speech
@@ -1948,12 +1954,12 @@ export function VoiceStudioView({
                     </div>
                   </div>
                   {backgroundSound === 'none' && !customBgBlob && (
-                    <Check className="size-4 shrink-0" />
+                    <Check className="size-3.5 shrink-0" />
                   )}
                 </button>
 
                 <div
-                  className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border p-3.5 transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors ${
                     customBgBlob
                       ? 'border-white bg-white/[0.1] text-white'
                       : 'border-[#27272a] bg-[#09090b] text-white hover:border-white/35'
@@ -1973,15 +1979,15 @@ export function VoiceStudioView({
                   <button
                     type="button"
                     onClick={() => bgFileInputRef.current?.click()}
-                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
-                    <Upload className="size-4 shrink-0" />
+                    <Upload className="size-3.5 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">
+                      <p className="text-xs font-semibold truncate">
                         {customBgBlob ? customBgName : 'Upload music'}
                       </p>
-                      <p className="text-xs text-zinc-300 truncate">
-                        MP3 or WAV up to 10 MB · Browser only
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        MP3 or WAV up to 10 MB
                       </p>
                     </div>
                   </button>
@@ -1993,9 +1999,9 @@ export function VoiceStudioView({
                         setCustomBgName('');
                       }}
                       aria-label="Remove uploaded music"
-                      className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-white/20 text-zinc-200 hover:bg-white/15 hover:text-white"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/20 text-zinc-200 hover:bg-white/15 hover:text-white"
                     >
-                      <X className="size-4" />
+                      <X className="size-3.5" />
                     </button>
                   )}
                 </div>
@@ -2003,7 +2009,7 @@ export function VoiceStudioView({
 
               {/* Ambience Level Slider when active (shared by built-in & uploaded music) */}
               {(backgroundSound !== 'none' || customBgBlob) && (
-                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-2">
+                <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-2.5 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-white truncate">
                       <Volume2 className="size-3.5 shrink-0" />
@@ -2020,21 +2026,16 @@ export function VoiceStudioView({
                     aria-label="Ambience volume"
                     className="h-1.5 w-full cursor-pointer accent-white"
                   />
-                  <p className="text-xs text-zinc-300">
-                    {customBgBlob
-                      ? 'Your music loops automatically to match the full voice length and stays in your browser.'
-                      : 'Tip: 12% to 22% keeps music and nature beds subtle behind narration.'}
-                  </p>
                 </div>
               )}
 
               {/* Categorized Filter Tabs */}
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-white">
+                  <h2 className="text-xs font-semibold text-white">
                     Ambient beds ({BACKGROUND_SOUND_OPTIONS.length - 1})
                   </h2>
-                  <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#09090b] p-1 border border-[#27272a]">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#09090b] p-0.5 border border-[#27272a]">
                     {(
                       [
                         'All',
@@ -2048,7 +2049,7 @@ export function VoiceStudioView({
                         key={cat}
                         type="button"
                         onClick={() => setBgCategoryFilter(cat)}
-                        className={`min-h-[44px] min-w-[44px] rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        className={`h-7 rounded-md px-2 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                           bgCategoryFilter === cat
                             ? 'bg-white text-black'
                             : 'text-zinc-300 hover:text-white'
@@ -2060,7 +2061,7 @@ export function VoiceStudioView({
                   </div>
                 </div>
 
-                <div className="cadence-scroll grid max-h-[380px] grid-cols-1 @sm:grid-cols-2 @[1180px]:grid-cols-3 @[1440px]:grid-cols-4 gap-2.5 overflow-y-auto pr-1">
+                <div className="cadence-scroll grid max-h-[260px] grid-cols-1 @sm:grid-cols-2 @[1180px]:grid-cols-3 @[1440px]:grid-cols-4 gap-2 overflow-y-auto pr-1">
                   {BACKGROUND_SOUND_OPTIONS.filter(
                     (b) =>
                       b.value !== 'none' &&
@@ -2071,7 +2072,7 @@ export function VoiceStudioView({
                     return (
                       <div
                         key={bg.value}
-                        className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
+                        className={`flex items-center justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
                           isSelected
                             ? 'border-white bg-white/[0.08]'
                             : 'border-[#27272a] bg-[#09090b] hover:border-white/30'
@@ -2084,11 +2085,10 @@ export function VoiceStudioView({
                             setCustomBgName('');
                             setBackgroundSound(bg.value);
                           }}
-                          className="min-h-[44px] min-w-0 flex-1 text-left space-y-0.5"
+                          className="min-w-0 flex-1 text-left space-y-0.5"
                         >
                           <p className="text-xs font-semibold text-white truncate">{bg.label}</p>
-                          <p className="text-xs text-zinc-300 truncate">{bg.category}</p>
-                          <p className="text-xs text-zinc-300 truncate">{bg.description}</p>
+                          <p className="text-[11px] text-zinc-400 truncate">{bg.description}</p>
                         </button>
 
                         <button
@@ -2096,7 +2096,7 @@ export function VoiceStudioView({
                           onClick={() => handleToggleBgDemo(bg.value)}
                           aria-label={isDemoPlaying ? `Stop ${bg.label}` : `Preview ${bg.label}`}
                           title={isDemoPlaying ? 'Stop preview' : 'Preview sound'}
-                          className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
                             isDemoPlaying
                               ? 'border-white bg-white text-black'
                               : 'border-white/25 bg-white/[0.06] text-white hover:bg-white hover:text-black'
@@ -2104,12 +2104,12 @@ export function VoiceStudioView({
                         >
                           {isDemoPlaying ? (
                             <>
-                              <Square className="size-3.5 fill-current" />
+                              <Square className="size-3 fill-current" />
                               Stop
                             </>
                           ) : (
                             <>
-                              <Play className="size-3.5 fill-current" />
+                              <Play className="size-3 fill-current" />
                               Demo
                             </>
                           )}
@@ -2124,10 +2124,10 @@ export function VoiceStudioView({
 
           {/* STEP 6: FINE-TUNE & GENERATE */}
           {step === 6 && (
-            <div className="space-y-6">
+            <div className="space-y-3.5">
               {/* Sliders with Quick Presets */}
-              <div className="grid grid-cols-1 @md:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-3">
+              <div className="grid grid-cols-1 @md:grid-cols-3 gap-2.5">
+                <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-white">Stability</span>
                     <span className="font-mono tabular-nums text-white">{stability}%</span>
@@ -2151,7 +2151,7 @@ export function VoiceStudioView({
                         key={opt.val}
                         type="button"
                         onClick={() => setStability(opt.val)}
-                        className={`min-h-[44px] flex-1 rounded-lg px-2 text-xs font-medium transition-colors ${
+                        className={`h-7 flex-1 rounded-md px-1.5 text-[11px] font-medium transition-colors ${
                           stability === opt.val
                             ? 'bg-white text-black'
                             : 'bg-white/[0.06] text-zinc-300 hover:text-white'
@@ -2163,7 +2163,7 @@ export function VoiceStudioView({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-3">
+                <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-white">Speed</span>
                     <span className="font-mono tabular-nums text-white">{speed.toFixed(2)}x</span>
@@ -2184,7 +2184,7 @@ export function VoiceStudioView({
                         key={val}
                         type="button"
                         onClick={() => setSpeed(val)}
-                        className={`min-h-[44px] flex-1 rounded-lg px-2 font-mono text-xs transition-colors ${
+                        className={`h-7 flex-1 rounded-md px-1.5 font-mono text-[11px] transition-colors ${
                           Math.abs(speed - val) < 0.01
                             ? 'bg-white text-black font-semibold'
                             : 'bg-white/[0.06] text-zinc-300 hover:text-white'
@@ -2196,7 +2196,7 @@ export function VoiceStudioView({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[#27272a] bg-[#09090b] p-4 space-y-3">
+                <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-white">Pitch shift</span>
                     <span className="font-mono tabular-nums text-white">
@@ -2223,7 +2223,7 @@ export function VoiceStudioView({
                         key={opt.val}
                         type="button"
                         onClick={() => setPitch(opt.val)}
-                        className={`min-h-[44px] flex-1 rounded-lg px-2 text-xs font-medium transition-colors ${
+                        className={`h-7 flex-1 rounded-md px-1.5 text-[11px] font-medium transition-colors ${
                           pitch === opt.val
                             ? 'bg-white text-black'
                             : 'bg-white/[0.06] text-zinc-300 hover:text-white'
@@ -2236,8 +2236,8 @@ export function VoiceStudioView({
                 </div>
               </div>
 
-              {/* Clean Review Summary Table with Direct Edit Jumps */}
-              <div className="rounded-xl border border-[#27272a] bg-[#09090b] divide-y divide-white/10">
+              {/* Compact Review Summary Table with Direct Edit Jumps */}
+              <div className="rounded-lg border border-[#27272a] bg-[#09090b] divide-y divide-white/10">
                 {[
                   {
                     stepNum: 1 as StepNumber,
@@ -2247,7 +2247,7 @@ export function VoiceStudioView({
                   {
                     stepNum: 2 as StepNumber,
                     label: 'Script',
-                    value: `${studioMode === 'dialogue' ? `${dialogueTurns.length} turns` : `${wordCount} words`} · ~${estSeconds}s estimated audio`,
+                    value: `${studioMode === 'dialogue' ? `${dialogueTurns.length} turns` : `${wordCount.toLocaleString()} words`} · ~${estSeconds}s est.`,
                   },
                   {
                     stepNum: 3 as StepNumber,
@@ -2263,67 +2263,64 @@ export function VoiceStudioView({
                     stepNum: 5 as StepNumber,
                     label: 'Ambience',
                     value: customBgBlob
-                      ? `${customBgName || 'Uploaded music'} · ${backgroundVolume}% volume`
+                      ? `${customBgName || 'Uploaded music'} · ${backgroundVolume}%`
                       : backgroundSound === 'none'
                         ? 'None (Pure Voice)'
-                        : `${selectedBg.label} · ${backgroundVolume}% volume`,
+                        : `${selectedBg.label} · ${backgroundVolume}%`,
                   },
                 ].map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-center justify-between gap-4 px-4 py-3 text-xs"
+                    className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
                   >
                     <div className="min-w-0">
-                      <span className="text-[#a1a1aa] block sm:inline sm:mr-3">{row.label}</span>
+                      <span className="text-[#a1a1aa] mr-2.5">{row.label}</span>
                       <span className="font-medium text-white break-words">{row.value}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setStep(row.stepNum)}
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg px-2 text-xs font-medium text-zinc-300 hover:bg-white/10 hover:text-white transition-colors"
+                      className="inline-flex h-7 shrink-0 items-center justify-center rounded-md px-2 text-[11px] font-medium text-zinc-300 hover:bg-white/10 hover:text-white transition-colors"
                     >
                       Edit
                     </button>
                   </div>
                 ))}
               </div>
-
-              <p className="text-xs text-[#a1a1aa]">
-                Speed and pitch are baked directly into downloaded MP3 and WAV files. Finished audio opens automatically in the right-side output panel.
-              </p>
             </div>
           )}
 
         </div>
 
-        {/* Sticky Back / Next Navigation Bar (always flush at bottom above docked player) */}
-        <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-none @[760px]:rounded-bl-2xl border-t border-white/15 bg-[#0c0c10] px-4 sm:px-7 py-3.5 shadow-[0_-12px_30px_rgba(0,0,0,0.65)]">
+        {/* Compact Docked Back / Next Navigation Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-none @[760px]:rounded-bl-2xl border-t border-white/15 bg-[#0c0c10]/95 px-3.5 sm:px-4 py-2">
           <button
             type="button"
             disabled={step === 1}
             onClick={handleGoBack}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-xs font-medium text-zinc-200 hover:border-white/45 disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 text-xs font-medium text-zinc-200 hover:border-white/45 disabled:opacity-35 transition-colors whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="size-3.5" />
             Back
           </button>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             {step < 6 ? (
               <button
                 type="button"
                 onClick={handleGoNext}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-xl bg-white px-5 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0"
               >
                 Next: {WIZARD_STEPS[step].label}
-                <ArrowRight className="size-4" />
+                <ArrowRight className="size-3.5" />
               </button>
             ) : (
               <SplitActionButton
                 disabled={!hasValidContent || isGenerating}
                 onClick={handleSubmit}
+                className="!min-h-[36px] h-9"
                 label={isGenerating ? 'Generating...' : 'Generate Voice'}
-                icon={isGenerating ? <LoadingWaveInline tone="dark" /> : <Sparkles className="size-4" />}
+                icon={isGenerating ? <LoadingWaveInline tone="dark" /> : <Sparkles className="size-3.5" />}
               />
             )}
           </div>

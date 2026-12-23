@@ -631,6 +631,8 @@ export default function App() {
   const handleGenerateVoice = async (payload: StudioGeneratePayload) => {
     lastGeneratePayloadRef.current = payload;
     stopDemoAudio();
+    setMobileMenuOpen(false);
+    setSettingsOpen(false);
     setSidebarOpen(true);
     setIsGenerating(true);
     setResultTrack(null);
@@ -798,6 +800,8 @@ export default function App() {
     }
 
     setRedoingTurnIndex(turnIndex);
+    setMobileMenuOpen(false);
+    setSettingsOpen(false);
     setSidebarOpen(true);
     const hostLabel = updatedTurn.speaker === 'Marcus' ? 'Host B' : 'Host A';
     setGenerationSteps([
@@ -1132,7 +1136,7 @@ export default function App() {
 
       {/* Global Top Navigation Bar (Constantly Locked at Top of Workspace) */}
       <header
-        className={`relative shrink-0 z-30 h-16 border-b border-white/12 ${
+        className={`relative shrink-0 z-40 h-16 border-b border-white/12 ${
           isHome3D ? 'bg-[#070709]/92' : 'vw-glass-subtle'
         }`}
       >
@@ -1179,7 +1183,11 @@ export default function App() {
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setSidebarOpen((prev) => !prev)}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSettingsOpen(false);
+                setSidebarOpen((prev) => !prev);
+              }}
               aria-label={sidebarOpen ? 'Close Studio Output side panel' : 'Open Studio Output side panel'}
               title={sidebarOpen ? 'Close Studio Output panel' : 'Open Studio Output panel'}
               className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
@@ -1199,7 +1207,10 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setSettingsOpen((prev) => !prev)}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSettingsOpen((prev) => !prev);
+              }}
               aria-label="Studio settings"
               aria-expanded={settingsOpen}
               className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
@@ -1213,7 +1224,10 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              onClick={() => {
+                setSettingsOpen(false);
+                setMobileMenuOpen((prev) => !prev);
+              }}
               aria-label="Toggle navigation menu"
               className="flex @[860px]:hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-[#121215] text-zinc-200 hover:text-white"
             >
@@ -1224,25 +1238,32 @@ export default function App() {
 
         {/* Drawer Navigation when workspace pane < 860px */}
         {mobileMenuOpen && (
-          <div className="@[860px]:hidden border-b border-white/15 bg-[#0d0d11]/98 px-4 py-3 flex flex-col gap-1.5">
-            {PRIMARY_TABS.map((tab) => (
-              <a
-                key={tab.id}
-                href={tab.path}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleNavigate(tab.id);
-                }}
-                className={`vw-wave-btn inline-flex min-h-[44px] items-center rounded-xl px-4 text-sm font-medium transition-colors ${
-                  activeView === tab.id
-                    ? 'bg-white text-black'
-                    : 'text-zinc-200 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </a>
-            ))}
-          </div>
+          <>
+            <div
+              aria-hidden="true"
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 top-16 z-30 bg-black/35 @[860px]:hidden"
+            />
+            <div className="absolute top-full inset-x-0 z-40 @[860px]:hidden border-b border-white/15 bg-[#0d0d11]/98 backdrop-blur-xl px-4 py-3 flex flex-col gap-1.5 shadow-2xl">
+              {PRIMARY_TABS.map((tab) => (
+                <a
+                  key={tab.id}
+                  href={tab.path}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNavigate(tab.id);
+                  }}
+                  className={`vw-wave-btn inline-flex min-h-[44px] items-center rounded-xl px-4 text-sm font-medium transition-colors ${
+                    activeView === tab.id
+                      ? 'bg-white text-black'
+                      : 'text-zinc-200 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </a>
+              ))}
+            </div>
+          </>
         )}
       </header>
 

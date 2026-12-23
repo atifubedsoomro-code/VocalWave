@@ -435,8 +435,22 @@ export function mixBackgroundSoundIntoWav(
 }
 
 export const WEILNET_VOICE_MAP: Record<string, Record<string, string>> = {
-  'en-US': { Kore: 'en_us_001', Zephyr: 'en_us_002', Puck: 'en_us_006', Charon: 'en_us_007', Fenrir: 'en_us_009', Elena: 'en_us_001' },
-  'en-GB': { Kore: 'en_uk_001', Zephyr: 'en_uk_001', Puck: 'en_uk_003', Charon: 'en_uk_003', Fenrir: 'en_uk_003', Elena: 'en_uk_001' },
+  'en-US': {
+    Kore: 'en_female_emotional',
+    Zephyr: 'en_us_002',
+    Puck: 'en_male_cody',
+    Charon: 'en_male_narration',
+    Fenrir: 'en_us_010',
+    Elena: 'en_female_emotional',
+  },
+  'en-GB': {
+    Kore: 'en_uk_001',
+    Zephyr: 'en_uk_001',
+    Puck: 'en_uk_003',
+    Charon: 'en_uk_003',
+    Fenrir: 'en_uk_003',
+    Elena: 'en_uk_001',
+  },
   'es-ES': { Kore: 'es_002', Zephyr: 'es_002', Puck: 'es_mx_002', Charon: 'es_mx_002', Fenrir: 'es_mx_002', Elena: 'es_002' },
   'fr-FR': { Kore: 'fr_001', Zephyr: 'fr_001', Puck: 'fr_002', Charon: 'fr_002', Fenrir: 'fr_002', Elena: 'fr_001' },
   'de-DE': { Kore: 'de_001', Zephyr: 'de_001', Puck: 'de_002', Charon: 'de_002', Fenrir: 'de_002', Elena: 'de_001' },
@@ -476,10 +490,10 @@ export function cleanSpeechForServerless(raw: string): string {
     .replace(/\[0\.5s\]/gi, ', ')
     .replace(/\[1s\]/gi, '... ')
     .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')
-    .replace(/<laugh>/gi, ', ha ha, ')
-    .replace(/<chuckle>/gi, ', heh, ')
-    .replace(/<gasp>/gi, '! ')
-    .replace(/<(?:breath|sigh)>/gi, ', ... ')
+    .replace(/<laugh>/gi, 'Haha, ')
+    .replace(/<chuckle>/gi, 'Heh, ')
+    .replace(/<gasp>/gi, 'Oh! ')
+    .replace(/<(?:breath|sigh)>/gi, '... ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\|([^|]+)\|/g, ', $1, ')
     .replace(/\s+/g, ' ')
@@ -826,6 +840,12 @@ export async function synthesizeBackupDAudioBuffer(
   return null;
 }
 
+export function getConfiguredCloudEngines() {
+  return {
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+  };
+}
+
 export interface ServerlessDialogueTurn {
   speaker: 'Elena' | 'Marcus';
   line: string;
@@ -837,24 +857,32 @@ export async function synthesizeDialogueFallbackMp3Buffer(
   voiceA: string,
   voiceB: string
 ): Promise<Buffer | null> {
-  const buffers: Buffer[] = [];
-  for (const turn of turns) {
-    const voice = turn.speaker === 'Marcus' ? voiceB : voiceA;
-    let part = await synthesizeWeilnetMp3Buffer(turn.line, language, voice);
-    if (!part) {
-      part = await synthesizeGoogleTranslateMp3Buffer(turn.line, language);
-    }
-    if (!part) {
-      part = await synthesizeSoundOfTextMp3Buffer(turn.line, language);
-    }
-    if (!part) {
-      const backupD = await synthesizeBackupDAudioBuffer(turn.line, language);
-      if (backupD?.mimeType === 'audio/mpeg') {
-        part = backupD.buffer;
+  // Never read Urdu with an English voice: skip Backup A (no Urdu) & Backup D (no Urdu).
+  const tryOrder: Array<'a' | 'b' | 'c' | 'd'> =
+    language === 'ur-PK' ? ['b', 'c'] : ['a', 'b', 'c', 'd'];
+
+  for (const engine of tryOrder) {
+    const buffers: Buffer[] = [];
+    let failed = false;
+    for (const turn of turns) {
+      const voice = turn.speaker === 'Marcus' ? voiceB : voiceA;
+      let part: Buffer | null = null;
+      if (engine === 'a') part = await synthesizeWeilnetMp3Buffer(turn.line, language, voice);
+      else if (engine === 'b') part = await synthesizeGoogleTranslateMp3Buffer(turn.line, language);
+      else if (engine === 'c') part = await synthesizeSoundOfTextMp3Buffer(turn.line, language);
+      else if (engine === 'd') {
+        const resD = await synthesizeBackupDAudioBuffer(turn.line, language);
+        if (resD?.mimeType === 'audio/mpeg') part = resD.buffer;
       }
+      if (!part) {
+        failed = true;
+        break;
+      }
+      buffers.push(part);
     }
-    if (!part) return null;
-    buffers.push(part);
+    if (!failed && buffers.length > 0) {
+      return concatMp3Chunks(buffers);
+    }
   }
-  return buffers.length > 0 ? concatMp3Chunks(buffers) : null;
+  return null;
 }

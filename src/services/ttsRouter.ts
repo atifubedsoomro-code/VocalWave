@@ -1,5 +1,6 @@
 import {
   concatAudioBlobsToWav,
+  masterBackupVoiceBlob,
   mixBackgroundSoundIntoClientBlob,
   mixCustomAudioIntoClientBlob,
 } from '../lib/clientAudioMixer';
@@ -10,6 +11,9 @@ import type {
   EmotionTag,
   LanguageCode,
 } from '../types/briefing';
+
+export const PRIMARY_ENGINE_MAX_WORDS = 5000;
+export const SCRIPT_UPLOAD_MAX_WORDS = 20000;
 
 export interface ProviderAudioResult {
   blob: Blob;
@@ -44,7 +48,10 @@ export interface RouterOptions {
   backgroundVolume?: number;
   customBgBlob?: Blob | null;
   globalTimeoutMs?: number;
+  attemptTimeoutMs?: number;
   skipBrowserFallback?: boolean;
+  forceSkipPrimary?: boolean;
+  allowedProviderIds?: string[];
   partLabelPrefix?: string;
   quietLifecycle?: boolean;
   sessionSkipped?: Set<string>;
@@ -77,6 +84,13 @@ export interface RouterResult {
   lineBlobs?: Blob[];
 }
 
+interface ConfiguredEnginesFlags {
+  gemini: boolean;
+  googleTts: boolean;
+  azureSpeech: boolean;
+  cloudflareAura: boolean;
+}
+
 const activeObjectUrls = new Set<string>();
 
 interface CooldownEntry {
@@ -84,23 +98,62 @@ interface CooldownEntry {
   blockedUntil: number;
 }
 
-const PROVIDER_COOLDOWN_MS = 3 * 60 * 1000;
+const PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_ENGINE_RETRIES_BEFORE_SKIP = 2;
 const providerCooldowns = new Map<string, CooldownEntry>();
 
+let cachedHealthFlags: { flags: ConfiguredEnginesFlags; expiresAt: number } | null = null;
+
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
+async function getConfiguredEngineFlags(): Promise<ConfiguredEnginesFlags> {
+  if (cachedHealthFlags && cachedHealthFlags.expiresAt > Date.now()) {
+    return cachedHealthFlags.flags;
+  }
+  const fallback: ConfiguredEnginesFlags = {
+    gemini: true,
+    googleTts: true,
+    azureSpeech: true,
+    cloudflareAura: true,
+  };
+  try {
+    const res = await fetch('/api/health', { method: 'GET', cache: 'no-store' });
+    if (!res.ok) return fallback;
+    const data = (await res.json()) as { configuredEngines?: Partial<ConfiguredEnginesFlags> };
+    const flags: ConfiguredEnginesFlags = {
+      gemini: data.configuredEngines?.gemini ?? true,
+      googleTts: data.configuredEngines?.googleTts ?? false,
+      azureSpeech: data.configuredEngines?.azureSpeech ?? false,
+      cloudflareAura: data.configuredEngines?.cloudflareAura ?? false,
+    };
+    cachedHealthFlags = { flags, expiresAt: Date.now() + 60_000 };
+    return flags;
+  } catch {
+    return fallback;
+  }
+}
+
 export function resetProviderCooldowns(): void {
   providerCooldowns.clear();
+  cachedHealthFlags = null;
 }
 
 function isPermanentOrQuotaFailure(reason: string): boolean {
   const lower = reason.toLowerCase();
   return (
     lower.includes('no-api-key') ||
+    lower.includes('exceeds-primary-word-limit') ||
     lower.includes('429') ||
     lower.includes('quota') ||
     lower.includes('resource_exhausted') ||
     lower.includes('permission') ||
-    lower.includes('403')
+    lower.includes('403') ||
+    lower.includes('401') ||
+    lower.includes('model-not-found') ||
+    lower.includes('404')
   );
 }
 
@@ -159,7 +212,7 @@ export function isBackupProviderUsed(
   if (usedBrowserFallback) return true;
   if (!providerUsed) return false;
   const lower = providerUsed.toLowerCase();
-  return !lower.includes('primary');
+  return !lower.includes('primary') && !lower.includes('gemini');
 }
 
 function combineSignals(signals: AbortSignal[]): AbortSignal {
@@ -219,10 +272,10 @@ function formatTextWithPauses(raw: string): string {
     .replace(/\[0\.5s\]/gi, ', ')
     .replace(/\[1s\]/gi, '... ')
     .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')
-    .replace(/<laugh>/gi, ', ha ha, ')
-    .replace(/<chuckle>/gi, ', heh, ')
-    .replace(/<gasp>/gi, '! ')
-    .replace(/<(?:breath|sigh)>/gi, ', ... ')
+    .replace(/<laugh>/gi, 'Haha, ')
+    .replace(/<chuckle>/gi, 'Heh, ')
+    .replace(/<gasp>/gi, 'Oh! ')
+    .replace(/<(?:breath|sigh)>/gi, '... ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\|([^|]+)\|/g, ', $1, ')
     .replace(/\s+/g, ' ')
@@ -417,6 +470,7 @@ function speakWithBrowserFallback(
     }
 
     const bestVoice = pickBestBrowserVoice(language);
+    // Never read Urdu or non-English with an English voice
     if (!bestVoice && !language.toLowerCase().startsWith('en')) {
       reject(
         new Error(
@@ -449,12 +503,12 @@ function speakWithBrowserFallback(
 // Language-gated map for Backup Engine A (Weilnet / TikTok TTS).
 const WEILNET_LANGUAGE_VOICES: Partial<Record<LanguageCode, Record<string, string>>> = {
   'en-US': {
-    Kore: 'en_us_001',
+    Kore: 'en_female_emotional',
     Zephyr: 'en_us_002',
-    Puck: 'en_us_006',
-    Charon: 'en_us_007',
-    Fenrir: 'en_us_009',
-    Elena: 'en_us_001',
+    Puck: 'en_male_cody',
+    Charon: 'en_male_narration',
+    Fenrir: 'en_us_010',
+    Elena: 'en_female_emotional',
   },
   'en-GB': {
     Kore: 'en_uk_001',
@@ -543,6 +597,19 @@ const BACKUP_D_SUPPORTED_LANGUAGES = new Set<LanguageCode>([
   'ar-XA',
 ]);
 
+const AZURE_SUPPORTED_LANGUAGES = BACKUP_B_SUPPORTED_LANGUAGES;
+const GOOGLE_CLOUD_SUPPORTED_LANGUAGES = BACKUP_B_SUPPORTED_LANGUAGES;
+const KOKORO_SUPPORTED_LANGUAGES = new Set<LanguageCode>([
+  'en-US',
+  'en-GB',
+  'es-ES',
+  'fr-FR',
+  'ja-JP',
+  'pt-BR',
+  'it-IT',
+  'hi-IN',
+]);
+
 async function fetchDirectWeilnetChunks(
   text: string,
   language: LanguageCode,
@@ -593,21 +660,28 @@ async function fetchDirectWeilnetChunks(
 
 function createOrderedProviders(
   options: RouterOptions,
+  flags: ConfiguredEnginesFlags,
+  skipPrimaryEngines: boolean,
   onReason: (r: string) => void
 ): TTSProvider[] {
   const language = options.language || 'en-US';
   const deliveryStyle = options.deliveryStyle || 'natural';
   const emotion = options.emotion || 'professional';
   const stability = options.stability ?? 60;
+  const speed = options.speed ?? 1.0;
   const backgroundVolume = options.backgroundVolume ?? 18;
   const autoBreathing = Boolean(options.autoBreathing);
 
-  const primaryVoiceEngine: TTSProvider = {
-    id: 'primary-voice-engine',
-    name: 'Primary Voice Engine',
+  const createGeminiProvider = (
+    model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts',
+    id: string,
+    name: string
+  ): TTSProvider => ({
+    id,
+    name,
     maxChars: 3200,
-    timeoutMs: 36000,
-    supportsLanguage: () => true,
+    timeoutMs: 22000,
+    supportsLanguage: () => flags.gemini && !skipPrimaryEngines,
     generate: async (text, voiceId, signal, requestBgSound) => {
       const res = await fetch('/api/tts', {
         method: 'POST',
@@ -622,6 +696,7 @@ function createOrderedProviders(
           autoBreathing,
           backgroundSound: requestBgSound,
           backgroundVolume,
+          preferredModel: model,
           strictPrimary: true,
         }),
         signal,
@@ -635,11 +710,139 @@ function createOrderedProviders(
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('text/html') || contentType.includes('application/json')) {
         onReason('invalid-response-type');
-        throw new Error('Unexpected non-audio payload from Primary Engine.');
+        throw new Error(`Unexpected non-audio payload from ${name}.`);
       }
       const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
       const blob = await res.blob();
       return { blob: normalizeAudioBlob(blob, 'audio/wav'), bgMixed };
+    },
+  });
+
+  const geminiFlashLite = createGeminiProvider(
+    'gemini-3.8-flash-lite-tts',
+    'gemini-flash-lite',
+    'Gemini Flash-Lite TTS (Primary)'
+  );
+  const geminiFlash = createGeminiProvider(
+    'gemini-3.8-flash-tts',
+    'gemini-flash',
+    'Gemini Flash TTS (Primary)'
+  );
+
+  const googleCloudChirp: TTSProvider = {
+    id: 'google-cloud-chirp',
+    name: 'Google Cloud Chirp 3 HD',
+    maxChars: 2400,
+    timeoutMs: 30000,
+    supportsLanguage: (lang) => flags.googleTts && GOOGLE_CLOUD_SUPPORTED_LANGUAGES.has(lang),
+    generate: async (text, voiceId, signal) => {
+      const res = await fetch('/api/tts/google-cloud', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: formatTextWithPauses(text),
+          voice: voiceId,
+          language,
+          speed,
+        }),
+        signal,
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || ct.includes('text/html') || ct.includes('application/json')) {
+        const reason = res.headers.get('x-vocalwave-reason') || `http-${res.status}`;
+        onReason(reason);
+        throw new Error(`Google Cloud HTTP ${res.status} (${reason})`);
+      }
+      return {
+        blob: normalizeAudioBlob(await res.blob(), 'audio/mpeg'),
+        bgMixed: false,
+      };
+    },
+  };
+
+  const azureSpeech: TTSProvider = {
+    id: 'azure-speech',
+    name: 'Azure Neural Speech',
+    maxChars: 2200,
+    timeoutMs: 30000,
+    supportsLanguage: (lang) => flags.azureSpeech && AZURE_SUPPORTED_LANGUAGES.has(lang),
+    generate: async (text, voiceId, signal) => {
+      const res = await fetch('/api/tts/azure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: formatTextWithPauses(text),
+          voice: voiceId,
+          language,
+          speed,
+        }),
+        signal,
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || ct.includes('text/html') || ct.includes('application/json')) {
+        const reason = res.headers.get('x-vocalwave-reason') || `http-${res.status}`;
+        onReason(reason);
+        throw new Error(`Azure HTTP ${res.status} (${reason})`);
+      }
+      return {
+        blob: normalizeAudioBlob(await res.blob(), 'audio/mpeg'),
+        bgMixed: false,
+      };
+    },
+  };
+
+  const cloudflareAura: TTSProvider = {
+    id: 'cloudflare-aura',
+    name: 'Cloudflare Aura-1',
+    maxChars: 1100,
+    timeoutMs: 30000,
+    supportsLanguage: (lang) => flags.cloudflareAura && (lang === 'en-US' || lang === 'en-GB'),
+    generate: async (text, voiceId, signal) => {
+      const res = await fetch('/api/tts/cloudflare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: formatTextWithPauses(text),
+          voice: voiceId,
+          language,
+        }),
+        signal,
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || ct.includes('text/html') || ct.includes('application/json')) {
+        const reason = res.headers.get('x-vocalwave-reason') || `http-${res.status}`;
+        onReason(reason);
+        throw new Error(`Cloudflare HTTP ${res.status} (${reason})`);
+      }
+      const mime = ct.includes('wav') ? 'audio/wav' : 'audio/mpeg';
+      return {
+        blob: normalizeAudioBlob(await res.blob(), mime),
+        bgMixed: false,
+      };
+    },
+  };
+
+  const kokoroBrowser: TTSProvider = {
+    id: 'kokoro-browser',
+    name: 'Kokoro-82M (Browser)',
+    maxChars: 1400,
+    timeoutMs: 120000,
+    supportsLanguage: (lang) =>
+      typeof window !== 'undefined' && KOKORO_SUPPORTED_LANGUAGES.has(lang),
+    generate: async (text, voiceId, signal) => {
+      const { synthesizeKokoroBrowserWav } = await import('./kokoroBrowserTts');
+      const wavBlob = await synthesizeKokoroBrowserWav({
+        text: formatTextWithPauses(text),
+        language,
+        voiceId,
+        speed,
+        signal,
+        onStatus: (msg) => options.onStatusUpdate?.(msg, 'Kokoro-82M (Browser)'),
+      });
+      return {
+        blob: normalizeAudioBlob(wavBlob, 'audio/wav'),
+        bgMixed: false,
+      };
     },
   };
 
@@ -775,16 +978,48 @@ function createOrderedProviders(
     },
   };
 
-  const supported = [
-    primaryVoiceEngine,
-    backupEngineA,
-    backupEngineB,
-    backupEngineC,
-    backupEngineD,
-  ].filter((p) => p.supportsLanguage(language));
+  // Strict per-language waterfall order:
+  // - Urdu (ur-PK): Azure (Uzma/Asad) -> Gemini Lite -> Gemini Flash -> Google Cloud Chirp -> Backups B/C (NEVER English engines)
+  // - Standard: Gemini Lite -> Gemini Flash -> Google Cloud Chirp -> Azure -> Cloudflare Aura (en only) -> Kokoro-82M (browser) -> Backups A-D
+  const waterfall: TTSProvider[] =
+    language === 'ur-PK'
+      ? [
+          azureSpeech,
+          geminiFlashLite,
+          geminiFlash,
+          googleCloudChirp,
+          backupEngineB,
+          backupEngineC,
+        ]
+      : [
+          geminiFlashLite,
+          geminiFlash,
+          googleCloudChirp,
+          azureSpeech,
+          cloudflareAura,
+          kokoroBrowser,
+          backupEngineA,
+          backupEngineB,
+          backupEngineC,
+          backupEngineD,
+        ];
+
+  const supported = waterfall.filter((p) => {
+    if (!p.supportsLanguage(language)) return false;
+    if (options.allowedProviderIds && !options.allowedProviderIds.includes(p.id)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (options.allowedProviderIds && options.allowedProviderIds.length === 1) {
+    return supported;
+  }
 
   const ready = supported.filter((p) => !isProviderBlocked(p.id, options.sessionSkipped));
-  return ready.length > 0 ? ready : supported.filter((p) => p.id !== 'primary-voice-engine');
+  return ready.length > 0
+    ? ready
+    : supported.filter((p) => p.id !== 'gemini-flash-lite' && p.id !== 'gemini-flash');
 }
 
 async function applyBackgroundOnce(
@@ -806,6 +1041,13 @@ async function applyBackgroundOnce(
   return voiceBlob;
 }
 
+const LOFI_BACKUP_IDS = new Set([
+  'backup-engine-a',
+  'backup-engine-b',
+  'backup-engine-c',
+  'backup-engine-d',
+]);
+
 export async function generateSpeechWithRouter(options: RouterOptions): Promise<RouterResult> {
   const language = options.language || 'en-US';
   const rawInput = options.text.replace(/\s+/g, ' ').trim();
@@ -814,13 +1056,21 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
     throw new Error('Please enter a script before generating.');
   }
 
-  const globalTimeoutMs = Math.min(240000, Math.max(20000, options.globalTimeoutMs ?? 160000));
+  const wordCount = countWords(speakableCheck);
+  const skipPrimaryEngines = Boolean(options.forceSkipPrimary) || wordCount > PRIMARY_ENGINE_MAX_WORDS;
+  const computedBudgetMs = Math.min(600000, Math.max(160000, wordCount * 35));
+  const globalTimeoutMs = Math.min(
+    600000,
+    Math.max(20000, options.globalTimeoutMs ?? computedBudgetMs)
+  );
+
   const masterController = new AbortController();
   const masterTimer = setTimeout(() => masterController.abort(), globalTimeoutMs);
 
   let lastReason = '';
   let hadMultiPartFailure = false;
-  const providers = createOrderedProviders(options, (r) => {
+  const flags = await getConfiguredEngineFlags();
+  const providers = createOrderedProviders(options, flags, skipPrimaryEngines, (r) => {
     lastReason = r;
   });
 
@@ -829,17 +1079,21 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
 
   try {
     if (!options.quietLifecycle) {
-      options.onStatusUpdate?.('Analyzing script, pauses, and tone...');
+      options.onStatusUpdate?.(
+        skipPrimaryEngines && wordCount > PRIMARY_ENGINE_MAX_WORDS
+          ? `Script exceeds 5,000 words (${wordCount.toLocaleString()} words) — using extended cloud & local engines...`
+          : 'Analyzing script, pauses, and tone...'
+      );
     }
 
     for (let i = 0; i < providers.length; i++) {
       if (masterController.signal.aborted) break;
 
       const provider = providers[i];
-      const sourceText =
-        provider.id === 'primary-voice-engine'
-          ? formatTextForExpressivePrimary(rawInput, options.autoBreathing)
-          : formatTextWithPauses(rawInput);
+      const isGemini = provider.id === 'gemini-flash-lite' || provider.id === 'gemini-flash';
+      const sourceText = isGemini
+        ? formatTextForExpressivePrimary(rawInput, options.autoBreathing)
+        : formatTextWithPauses(rawInput);
       const parts = splitTextForEngine(sourceText, provider.maxChars);
       if (parts.length === 0) {
         throw new Error('Please enter a script before generating.');
@@ -884,7 +1138,10 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
         }
 
         const attemptController = new AbortController();
-        const attemptTimer = setTimeout(() => attemptController.abort(), provider.timeoutMs);
+        const perAttemptTimeout = options.attemptTimeoutMs
+          ? Math.min(provider.timeoutMs, options.attemptTimeoutMs)
+          : provider.timeoutMs;
+        const attemptTimer = setTimeout(() => attemptController.abort(), perAttemptTimeout);
         const mergedSignal = combineSignals([masterController.signal, attemptController.signal]);
 
         try {
@@ -929,6 +1186,19 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
         finalBlob = partBlobs[0];
       }
 
+      if (LOFI_BACKUP_IDS.has(provider.id)) {
+        if (!options.quietLifecycle) {
+          options.onStatusUpdate?.('Enhancing studio warmth & breath...', provider.name);
+        }
+        finalBlob = await masterBackupVoiceBlob(finalBlob, {
+          emotion: options.emotion,
+          deliveryStyle: options.deliveryStyle,
+          hasBreathCue: /<breath>/i.test(rawInput),
+          hasSighCue: /<sigh>/i.test(rawInput),
+          autoBreathing: Boolean(options.autoBreathing),
+        });
+      }
+
       if (!bgAlreadyMixed) {
         finalBlob = await applyBackgroundOnce(
           finalBlob,
@@ -966,7 +1236,7 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
 
     options.onStatusUpdate?.(
       'Remote engines busy — playing via Browser Fallback...',
-      'Browser Speech'
+      'Browser Fallback'
     );
     const durationSec = await speakWithBrowserFallback(
       speakableCheck,
@@ -1018,9 +1288,9 @@ export async function rebuildDialogueTrack(params: {
 }
 
 /**
- * Generates each podcast line separately (keeping dry audio per line so users
- * can redo any single line later without regenerating the whole episode), then
- * joins all lines into one file and mixes background sound once.
+ * Generates each podcast line using ONE consistent engine across the whole episode
+ * (retrying from line 1 on the next waterfall engine if an engine fails mid-episode)
+ * and mapping Host A & Host B to two distinct voices, then mixes background once.
  */
 export async function generateDialogueWithRouter(
   options: DialogueRouterOptions
@@ -1036,68 +1306,116 @@ export async function generateDialogueWithRouter(
     throw new Error('Add at least one line of dialogue before generating.');
   }
 
-  const lineBlobs: Blob[] = [];
-  let usedBackup = false;
-  let lastProvider = 'Primary Voice Engine';
+  const language = options.language || 'en-US';
+  const totalWords = cleanedTurns.reduce((sum, turn) => sum + countWords(turn.line), 0);
+  const skipPrimaryEngines = totalWords > PRIMARY_ENGINE_MAX_WORDS;
+  const flags = await getConfiguredEngineFlags();
   const sessionSkipped = new Set<string>();
 
-  for (let i = 0; i < cleanedTurns.length; i++) {
-    const turn = cleanedTurns[i];
-    const voiceId = turn.speaker === 'Marcus' ? options.secondaryVoiceId : options.voiceId;
-    const hostLabel = turn.speaker === 'Marcus' ? 'Host B' : 'Host A';
-    options.onStatusUpdate?.(
-      `Part ${i + 1} of ${cleanedTurns.length} (${hostLabel})`,
-      lastProvider
-    );
-
-    const turnResult = await generateSpeechWithRouter({
-      text: turn.line,
-      voiceId,
-      language: options.language || 'en-US',
-      deliveryStyle: options.deliveryStyle || 'natural',
-      emotion: options.emotion || 'calm',
+  const candidateProviders = createOrderedProviders(
+    {
+      text: cleanedTurns[0].line,
+      voiceId: options.voiceId,
+      language,
+      deliveryStyle: options.deliveryStyle,
+      emotion: options.emotion,
       speed: options.speed,
       pitch: options.pitch,
       autoBreathing: options.autoBreathing,
-      backgroundSound: 'none',
-      backgroundVolume: 0,
-      customBgBlob: null,
-      skipBrowserFallback: true,
-      quietLifecycle: true,
       sessionSkipped,
-      partLabelPrefix: `Line ${i + 1}/${cleanedTurns.length}`,
+    },
+    flags,
+    skipPrimaryEngines,
+    () => {}
+  );
+
+  let lastErr: Error | null = null;
+
+  for (let pIdx = 0; pIdx < candidateProviders.length; pIdx++) {
+    const engine = candidateProviders[pIdx];
+    if (isProviderBlocked(engine.id, sessionSkipped)) continue;
+
+    const lineBlobs: Blob[] = [];
+    let episodeFailed = false;
+
+    options.onStatusUpdate?.(
+      pIdx === 0
+        ? `Podcast · Connecting to ${engine.name}...`
+        : `${candidateProviders[pIdx - 1].name} busy — switching to ${engine.name}...`,
+      engine.name
+    );
+
+    for (let i = 0; i < cleanedTurns.length; i++) {
+      const turn = cleanedTurns[i];
+      const voiceId = turn.speaker === 'Marcus' ? options.secondaryVoiceId : options.voiceId;
+      const hostLabel = turn.speaker === 'Marcus' ? 'Host B' : 'Host A';
+      options.onStatusUpdate?.(
+        `Part ${i + 1} of ${cleanedTurns.length} (${hostLabel})`,
+        engine.name
+      );
+
+      try {
+        const turnResult = await generateSpeechWithRouter({
+          text: turn.line,
+          voiceId,
+          language,
+          deliveryStyle: options.deliveryStyle || 'natural',
+          emotion: options.emotion || 'calm',
+          speed: options.speed,
+          pitch: options.pitch,
+          autoBreathing: options.autoBreathing,
+          backgroundSound: 'none',
+          backgroundVolume: 0,
+          customBgBlob: null,
+          skipBrowserFallback: true,
+          forceSkipPrimary: skipPrimaryEngines,
+          allowedProviderIds: [engine.id],
+          quietLifecycle: true,
+          sessionSkipped,
+          partLabelPrefix: `Line ${i + 1}/${cleanedTurns.length}`,
+          onStatusUpdate: options.onStatusUpdate,
+        });
+
+        if (!turnResult.blob || turnResult.blob.size === 0) {
+          throw new Error(`Podcast line ${i + 1} (${hostLabel}) returned empty audio.`);
+        }
+        lineBlobs.push(turnResult.blob);
+      } catch (err) {
+        episodeFailed = true;
+        lastErr = err instanceof Error ? err : new Error('Podcast engine error');
+        markProviderFailure(engine.id, lastErr.message, sessionSkipped);
+        break;
+      }
+    }
+
+    if (episodeFailed || lineBlobs.length !== cleanedTurns.length) {
+      continue;
+    }
+
+    const rebuilt = await rebuildDialogueTrack({
+      lineBlobs,
+      backgroundSound: options.backgroundSound,
+      backgroundVolume: options.backgroundVolume,
+      customBgBlob: options.customBgBlob,
       onStatusUpdate: options.onStatusUpdate,
     });
 
-    if (!turnResult.blob || turnResult.blob.size === 0) {
-      throw new Error(
-        `Podcast line ${i + 1} (${hostLabel}) failed to generate. No incomplete episode was saved — please try again.`
-      );
-    }
-
-    lineBlobs.push(turnResult.blob);
-    lastProvider = turnResult.providerUsed;
-    if (isBackupProviderUsed(turnResult.providerUsed, turnResult.usedBrowserFallback)) {
-      usedBackup = true;
-    }
+    return {
+      audioUrl: rebuilt.audioUrl,
+      blob: rebuilt.blob,
+      providerUsed: engine.name,
+      usedBrowserFallback: false,
+      durationSec: rebuilt.durationSec,
+      lineBlobs,
+    };
   }
 
-  const rebuilt = await rebuildDialogueTrack({
-    lineBlobs,
-    backgroundSound: options.backgroundSound,
-    backgroundVolume: options.backgroundVolume,
-    customBgBlob: options.customBgBlob,
-    onStatusUpdate: options.onStatusUpdate,
-  });
-
-  return {
-    audioUrl: rebuilt.audioUrl,
-    blob: rebuilt.blob,
-    providerUsed: usedBackup ? lastProvider : 'Primary Voice Engine',
-    usedBrowserFallback: false,
-    durationSec: rebuilt.durationSec,
-    lineBlobs,
-  };
+  throw (
+    lastErr ||
+    new Error(
+      `Could not generate ${language === 'ur-PK' ? 'Urdu ' : ''}podcast audio right now because all available voice engines failed. Please try again.`
+    )
+  );
 }
 
 export async function polishScriptWithAi(params: {

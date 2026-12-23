@@ -189,7 +189,7 @@ export function GenerationSidebar({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm md:hidden"
+        className="fixed inset-0 z-[48] bg-black/70 backdrop-blur-sm md:hidden"
       />
 
       <aside

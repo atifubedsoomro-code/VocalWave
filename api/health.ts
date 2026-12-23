@@ -1,3 +1,4 @@
+import { getConfiguredCloudEngines } from './_lib/audioCore.js';
 import type { ServerlessReqLike, ServerlessResLike } from './_lib/security.js';
 
 export default function handler(req: ServerlessReqLike, res: ServerlessResLike) {
@@ -6,17 +7,22 @@ export default function handler(req: ServerlessReqLike, res: ServerlessResLike) 
     return;
   }
 
+  const configuredEngines = getConfiguredCloudEngines();
+
   res.status(200).json({
     ok: true,
-    hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    hasApiKey: configuredEngines.gemini,
+    configuredEngines,
     freeFallbacksEnabled: true,
     runtime: 'vercel',
     endpoints: [
       '/api/tts',
-      '/api/dialogue',
-      '/api/script',
       '/api/tts/backup-a',
       '/api/tts/backup-b',
+      '/api/tts/backup-c',
+      '/api/tts/backup-d',
+      '/api/dialogue',
+      '/api/script',
     ],
   });
 }

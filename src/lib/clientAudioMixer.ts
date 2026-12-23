@@ -5,6 +5,254 @@ import {
   sanitizeBackgroundSoundId,
   type BackgroundSoundId,
 } from '../../shared/ambientSynth';
+import type { DeliveryStyle, EmotionTag } from '../types/briefing';
+
+export interface VoiceMasteringOptions {
+  emotion?: EmotionTag;
+  deliveryStyle?: DeliveryStyle;
+  hasBreathCue?: boolean;
+  hasSighCue?: boolean;
+  autoBreathing?: boolean;
+}
+
+function createSeededRandom(seed = 1337): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/**
+ * Generates an organic close-mic formant breath swell (pink noise shaped via
+ * chest + soft-palate dual resonances) rather than raw hiss/static.
+ */
+function synthesizeOrganicBreath(
+  sampleRate: number,
+  durationSec: number,
+  isSigh: boolean,
+  rand: () => number
+): Float32Array {
+  const frames = Math.max(1, Math.floor(sampleRate * durationSec));
+  const out = new Float32Array(frames);
+
+  // Pink noise state + two gentle vocal-tract bandpass resonators (~340Hz & ~1080Hz)
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let lp1 = 0;
+  let hp1 = 0;
+  let bpChest = 0;
+  let bpThroat = 0;
+
+  const alphaChest = Math.min(0.45, (2 * Math.PI * (isSigh ? 290 : 340)) / sampleRate);
+  const alphaThroat = Math.min(0.55, (2 * Math.PI * (isSigh ? 920 : 1080)) / sampleRate);
+  const peakAmp = isSigh ? 0.024 : 0.028;
+
+  for (let i = 0; i < frames; i++) {
+    const t = i / frames;
+    // Asymmetric natural breath envelope: soft attack, gentle tapered release
+    const env = Math.sin(Math.PI * Math.pow(t, isSigh ? 0.55 : 0.72));
+
+    const white = rand() * 2 - 1;
+    b0 = 0.997 * b0 + white * 0.029;
+    b1 = 0.985 * b1 + white * 0.032;
+    b2 = 0.95 * b2 + white * 0.048;
+    const pink = (b0 + b1 + b2 + white * 0.08) * 0.28;
+
+    hp1 = pink - lp1;
+    lp1 += alphaChest * hp1;
+    bpChest = bpChest * 0.88 + lp1 * 0.12;
+    bpThroat = bpThroat * (1 - alphaThroat) + hp1 * alphaThroat;
+
+    out[i] = (bpChest * 0.68 + bpThroat * 0.32) * env * peakAmp;
+  }
+
+  return out;
+}
+
+/**
+ * Applies studio condenser EQ (high-pass cleanup, chest body warmth, nasal
+ * notch removal, subtle air presence), gentle broadcast compression, safe gain
+ * normalization, and optional delicate breath placement inside natural phrase gaps.
+ */
+export async function masterBackupVoiceBlob(
+  blob: Blob,
+  opts: VoiceMasteringOptions = {}
+): Promise<Blob> {
+  if (!blob || blob.size === 0 || typeof window === 'undefined') {
+    return blob;
+  }
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const OfflineCtx =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+      .webkitOfflineAudioContext;
+
+  if (!AudioCtx || !OfflineCtx) {
+    return blob;
+  }
+
+  const ctx = new AudioCtx();
+  try {
+    const srcArr = await blob.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(srcArr.slice(0));
+    if (decoded.length < 32 || decoded.duration < 0.08) {
+      return blob;
+    }
+
+    const targetRate = 44100;
+    const numChannels = Math.min(2, Math.max(1, decoded.numberOfChannels || 1));
+    const targetFrames = Math.max(1, Math.ceil(decoded.duration * targetRate));
+    const offline = new OfflineCtx(numChannels, targetFrames, targetRate);
+
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+
+    // 1. Sub-rumble & plosive cleanup
+    const highpass = offline.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 75;
+    highpass.Q.value = 0.707;
+
+    // 2. Chest body warmth (replaces thin/tinny backup timbre)
+    const isWarmMood =
+      opts.emotion === 'calm' ||
+      opts.emotion === 'whisper' ||
+      opts.deliveryStyle === 'documentary' ||
+      opts.deliveryStyle === 'storytelling';
+    const chestBoost = offline.createBiquadFilter();
+    chestBoost.type = 'peaking';
+    chestBoost.frequency.value = 190;
+    chestBoost.Q.value = 0.9;
+    chestBoost.gain.value = isWarmMood ? 4.2 : 3.0;
+
+    // 3. Nasal / telephone-band de-honk notch
+    const deHonk = offline.createBiquadFilter();
+    deHonk.type = 'peaking';
+    deHonk.frequency.value = 1150;
+    deHonk.Q.value = 1.4;
+    deHonk.gain.value = -2.2;
+
+    // 4. Studio condenser air & diction sheen
+    const airPresence = offline.createBiquadFilter();
+    airPresence.type = 'highshelf';
+    airPresence.frequency.value = opts.emotion === 'whisper' || opts.emotion === 'calm' ? 3600 : 4200;
+    airPresence.gain.value =
+      opts.emotion === 'whisper'
+        ? 1.0
+        : opts.emotion === 'energetic' || opts.deliveryStyle === 'broadcast'
+          ? 2.8
+          : 2.0;
+
+    // 5. Gentle broadcast compressor for intimate vocal forwardness
+    const compressor = offline.createDynamicsCompressor();
+    compressor.threshold.value = -20;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 2.6;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.14;
+
+    source.connect(highpass);
+    highpass.connect(chestBoost);
+    chestBoost.connect(deHonk);
+    deHonk.connect(airPresence);
+    airPresence.connect(compressor);
+    compressor.connect(offline.destination);
+
+    source.start(0);
+    const rendered = await offline.startRendering();
+
+    const outChannels: Float32Array[] = [];
+    let peak = 0;
+    for (let ch = 0; ch < numChannels; ch++) {
+      const data = new Float32Array(rendered.getChannelData(ch));
+      outChannels.push(data);
+      for (let i = 0; i < data.length; i++) {
+        const abs = Math.abs(data[i]);
+        if (abs > peak) peak = abs;
+      }
+    }
+
+    // Safe level normalization so quiet backup engines match studio volume
+    if (peak > 0.01 && peak < 0.72) {
+      const makeupGain = Math.min(1.65, 0.88 / peak);
+      for (let ch = 0; ch < numChannels; ch++) {
+        const data = outChannels[ch];
+        for (let i = 0; i < data.length; i++) {
+          const val = data[i] * makeupGain;
+          data[i] = Math.abs(val) > 0.88 ? Math.tanh(val) : val;
+        }
+      }
+    }
+
+    // Optional organic breath placement in natural phrase silence gaps
+    const shouldAddBreaths = Boolean(opts.autoBreathing || opts.hasBreathCue || opts.hasSighCue);
+    if (shouldAddBreaths && rendered.duration > 1.2) {
+      const primaryCh = outChannels[0];
+      const windowFrames = Math.floor(targetRate * 0.02); // 20ms windows
+      const minGapFrames = Math.floor(targetRate * 0.32); // >= 320ms true pause
+      const minSpacingFrames = Math.floor(targetRate * 3.8); // max once per ~3.8s
+      const guardFrames = Math.floor(targetRate * 0.25);
+      const rand = createSeededRandom(rendered.length);
+
+      let gapStart = -1;
+      let lastBreathAt = -minSpacingFrames;
+      let breathsAdded = 0;
+
+      for (let pos = guardFrames; pos < rendered.length - guardFrames; pos += windowFrames) {
+        let sq = 0;
+        const end = Math.min(rendered.length, pos + windowFrames);
+        for (let i = pos; i < end; i++) {
+          sq += primaryCh[i] * primaryCh[i];
+        }
+        const rms = Math.sqrt(sq / Math.max(1, end - pos));
+
+        if (rms < 0.008) {
+          if (gapStart < 0) gapStart = pos;
+        } else {
+          if (gapStart >= 0) {
+            const gapLen = pos - gapStart;
+            if (
+              gapLen >= minGapFrames &&
+              pos - lastBreathAt >= minSpacingFrames &&
+              breathsAdded < 4
+            ) {
+              const isSigh = Boolean(opts.hasSighCue && breathsAdded === 0);
+              const breathDur = Math.min(isSigh ? 0.34 : 0.23, (gapLen / targetRate) * 0.72);
+              const breathSamples = synthesizeOrganicBreath(targetRate, breathDur, isSigh, rand);
+              const insertOffset = Math.max(
+                0,
+                gapStart + Math.floor((gapLen - breathSamples.length) * 0.55)
+              );
+
+              for (let b = 0; b < breathSamples.length; b++) {
+                const targetIdx = insertOffset + b;
+                if (targetIdx >= rendered.length) break;
+                for (let ch = 0; ch < numChannels; ch++) {
+                  outChannels[ch][targetIdx] += breathSamples[b];
+                }
+              }
+
+              lastBreathAt = insertOffset;
+              breathsAdded += 1;
+            }
+            gapStart = -1;
+          }
+        }
+      }
+    }
+
+    return encodeInterleavedPcmWav(outChannels, rendered.length, targetRate);
+  } catch {
+    return blob;
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
 
 function encodeInterleavedPcmWav(
   channels: Float32Array[],

@@ -240,11 +240,11 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
     if (!file) return;
     setIsImportingScript(true);
     try {
-      const imported = await importScriptFromFile(file, { maxChars: 5000 });
+      const imported = await importScriptFromFile(file, { maxWords: 20000, maxChars: 0 });
       setVoScript(imported.text);
       const notes: string[] = [imported.formatLabel];
       if (imported.removedCount > 0) notes.push(`skipped ${imported.removedCount} title/header lines`);
-      if (imported.truncated) notes.push('trimmed to 5,000 characters');
+      if (imported.truncated) notes.push('trimmed to 20,000 words');
       toast.success(`Imported script from ${file.name}`, {
         description: notes.join(' · '),
       });
@@ -627,8 +627,8 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
             </div>
 
             {/* Playhead Scrubbing Bar */}
-            <div className="vw-glass rounded-xl p-3 space-y-2.5">
-              <div className="flex items-center gap-3">
+            <div className="vw-glass rounded-xl p-3 space-y-2.5 overflow-hidden">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={togglePlayBoth}
@@ -642,7 +642,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   )}
                 </button>
 
-                <span className="font-mono text-xs tabular-nums text-zinc-300 shrink-0">
+                <span className="font-mono text-xs tabular-nums text-zinc-300 shrink-0 whitespace-nowrap">
                   {formatDuration(currentTime)} / {formatDuration(videoDuration)}
                 </span>
 
@@ -654,7 +654,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   value={currentTime}
                   onChange={(e) => handleSeek(Number(e.target.value))}
                   aria-label="Video timeline playhead"
-                  className="h-1.5 flex-1 cursor-pointer accent-white"
+                  className="h-1.5 flex-1 w-full min-w-0 cursor-pointer accent-white"
                 />
 
                 <button
@@ -829,7 +829,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     step={0.1}
                     value={trimStart}
                     onChange={(e) => setTrimStart(Number(e.target.value))}
-                    className="h-1.5 cursor-pointer accent-white"
+                    className="h-1.5 w-full min-w-0 cursor-pointer accent-white"
                   />
                 </label>
 
@@ -845,7 +845,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     step={0.1}
                     value={trimEnd}
                     onChange={(e) => setTrimEnd(Number(e.target.value))}
-                    className="h-1.5 cursor-pointer accent-white"
+                    className="h-1.5 w-full min-w-0 cursor-pointer accent-white"
                   />
                 </label>
               </div>
@@ -879,7 +879,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     disabled={muteOriginalAudio}
                     value={videoVolume}
                     onChange={(e) => setVideoVolume(Number(e.target.value))}
-                    className="h-1.5 cursor-pointer accent-white disabled:opacity-40"
+                    className="h-1.5 w-full min-w-0 cursor-pointer accent-white disabled:opacity-40"
                   />
                 </label>
 
@@ -895,7 +895,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                     step={0.05}
                     value={voiceoverVolume}
                     onChange={(e) => setVoiceoverVolume(Number(e.target.value))}
-                    className="h-1.5 cursor-pointer accent-white"
+                    className="h-1.5 w-full min-w-0 cursor-pointer accent-white"
                   />
                 </label>
               </div>
