@@ -836,6 +836,10 @@ async function startServer() {
     }
   });
 
+  app.get('/sitemaps.xml', (_req, res) => {
+    res.redirect(301, '/sitemap.xml');
+  });
+
   app.all('/api/*', (req, res) => {
     res.status(404).json({
       error: `API endpoint not found: ${req.method} ${req.path}`,

@@ -24,6 +24,7 @@ import {
 import { exportVideoToMp4 } from '../lib/mp4Exporter';
 import { formatDuration, getTrackAudioBlob } from '../lib/offlineDb';
 import { LoadingWave, LoadingWaveInline } from './LoadingWave';
+import { recordVoiceGenerated } from '../services/globalStats';
 import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
 import type {
   BriefingTrack,
@@ -257,6 +258,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
       setVoAudioUrl(result.audioUrl);
       setVoBlob(result.blob);
       setVoLabel(`${voVoice} · ${result.providerUsed}`);
+      void recordVoiceGenerated();
       const synced = await buildWaveformSyncedCaptions(
         voScript,
         result.blob,

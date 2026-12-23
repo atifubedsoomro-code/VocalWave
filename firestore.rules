@@ -1,0 +1,65 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidGlobalStats(data) {
+      return data.keys().hasAll(['totalUsers', 'totalVoices', 'updatedAt'])
+        && data.keys().hasOnly(['totalUsers', 'totalVoices', 'updatedAt'])
+        && data.totalUsers is int
+        && data.totalUsers >= 0
+        && data.totalVoices is int
+        && data.totalVoices >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isIncrementUsersAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['totalUsers', 'updatedAt'])
+        && incoming().totalUsers == existing().totalUsers + 1
+        && incoming().totalVoices == existing().totalVoices;
+    }
+
+    function isIncrementVoicesAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['totalVoices', 'updatedAt'])
+        && incoming().totalVoices == existing().totalVoices + 1
+        && incoming().totalUsers == existing().totalUsers;
+    }
+
+    match /public_stats/{statId} {
+      // Single non-PII aggregate counter doc only; block collection listing and deletion
+      allow get: if isValidId(statId) && statId == 'global';
+      allow list: if false;
+
+      allow create: if isValidId(statId)
+        && statId == 'global'
+        && isValidGlobalStats(incoming())
+        && incoming().totalUsers <= 1
+        && incoming().totalVoices <= 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(statId)
+        && statId == 'global'
+        && isValidGlobalStats(incoming())
+        && incoming().updatedAt == request.time
+        && (isIncrementUsersAction() || isIncrementVoicesAction());
+
+      allow delete: if false;
+    }
+  }
+}

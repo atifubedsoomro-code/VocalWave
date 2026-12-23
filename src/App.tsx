@@ -42,6 +42,12 @@ import {
   type UserPrefs,
 } from './lib/offlineDb';
 import {
+  recordUniqueUserEntry,
+  recordVoiceGenerated,
+  subscribeToGlobalStats,
+  type GlobalVocalWaveStats,
+} from './services/globalStats';
+import {
   generateDialogueWithRouter,
   generateSpeechWithRouter,
   revokeManagedAudioUrl,
@@ -184,6 +190,12 @@ export default function App() {
   });
   const [playlists, setPlaylists] = useState<SavedOfflinePlaylist[]>([]);
   const [totalOfflineBytes, setTotalOfflineBytes] = useState(0);
+  const [globalStats, setGlobalStats] = useState<GlobalVocalWaveStats>({
+    totalUsers: 0,
+    totalVoices: 0,
+    loading: true,
+    error: false,
+  });
 
   const [prefs, setPrefs] = useState<UserPrefs>(() => initialPrefs);
 
@@ -266,6 +278,19 @@ export default function App() {
     document.documentElement.classList.add('dark');
     refreshLibraryMetrics();
   }, [refreshLibraryMetrics]);
+
+  // Real-time global counters from Firestore (zero PII)
+  useEffect(() => {
+    const unsubscribe = subscribeToGlobalStats(setGlobalStats);
+    return () => unsubscribe();
+  }, []);
+
+  // Count each unique user entering VocalWave once
+  useEffect(() => {
+    if (onboarding.completed) {
+      void recordUniqueUserEntry();
+    }
+  }, [onboarding.completed]);
 
   useEffect(() => {
     persistActiveQueue(tracks);
@@ -672,6 +697,7 @@ export default function App() {
       await refreshLibraryMetrics();
 
       if (!result.usedBrowserFallback) {
+        void recordVoiceGenerated();
         await loadTrackIntoPlayer(generatedTrack, true);
       }
 
@@ -1027,6 +1053,7 @@ export default function App() {
           <Home3DLanding
             trackCount={tracks.length}
             offlineCount={tracks.filter((t) => t.hasOfflineAudio).length}
+            globalStats={globalStats}
             dockedRightPx={dockedRightPx}
             userName={onboarding.userName}
             playingDemoVoiceId={playingDemoVoiceId}

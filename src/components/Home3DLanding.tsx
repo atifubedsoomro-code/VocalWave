@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
+  AudioLines,
   BookOpen,
   Film,
   Globe2,
@@ -13,6 +14,7 @@ import {
   Radio,
   Sparkles,
   Square,
+  Users,
   Volume2,
   Waves,
 } from 'lucide-react';
@@ -26,12 +28,15 @@ import {
   VOICE_CATALOG,
 } from '../data/presets';
 import { playBackgroundSoundDemo, stopBackgroundSoundDemo } from '../lib/ambientDemoPlayer';
+import type { GlobalVocalWaveStats } from '../services/globalStats';
 import type { BackgroundSound, GeminiVoice } from '../types/briefing';
+import { LoadingWaveInline } from './LoadingWave';
 import { InteractiveCtaButton, SplitActionButton } from './StudioButtons';
 
 interface Home3DLandingProps {
   trackCount: number;
   offlineCount: number;
+  globalStats?: GlobalVocalWaveStats;
   dockedRightPx?: number;
   userName?: string;
   playingDemoVoiceId?: string | null;
@@ -188,6 +193,7 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 export function Home3DLanding({
   trackCount,
   offlineCount,
+  globalStats,
   dockedRightPx = 0,
   userName,
   playingDemoVoiceId,
@@ -787,6 +793,50 @@ export function Home3DLanding({
               <div className="rounded-xl border border-white/15 bg-[#09090d]/92 p-3">
                 <p className="font-mono text-lg font-semibold text-white">3-Tier</p>
                 <p className="text-[11px] text-zinc-300">API Failover</p>
+              </div>
+            </div>
+
+            {/* Real-Time Global Community Counters Mini Section (Firestore) */}
+            <div
+              aria-label="Live VocalWave usage stats"
+              className="mt-2.5 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-xl border border-white/15 bg-[#09090d]/92 px-4 py-2.5"
+            >
+              <div className="inline-flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-400">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-white animate-pulse"
+                />
+                <span>Live Stats</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                <div className="inline-flex items-center gap-2">
+                  <Users className="size-3.5 text-zinc-300 shrink-0" />
+                  <span className="font-mono text-sm font-semibold text-white tabular-nums">
+                    {!globalStats || globalStats.loading ? (
+                      <LoadingWaveInline tone="light" />
+                    ) : globalStats.error ? (
+                      '—'
+                    ) : (
+                      globalStats.totalUsers.toLocaleString()
+                    )}
+                  </span>
+                  <span className="text-[11px] text-zinc-300">Users Joined</span>
+                </div>
+
+                <div className="inline-flex items-center gap-2">
+                  <AudioLines className="size-3.5 text-zinc-300 shrink-0" />
+                  <span className="font-mono text-sm font-semibold text-white tabular-nums">
+                    {!globalStats || globalStats.loading ? (
+                      <LoadingWaveInline tone="light" />
+                    ) : globalStats.error ? (
+                      '—'
+                    ) : (
+                      globalStats.totalVoices.toLocaleString()
+                    )}
+                  </span>
+                  <span className="text-[11px] text-zinc-300">Voices Generated</span>
+                </div>
               </div>
             </div>
 

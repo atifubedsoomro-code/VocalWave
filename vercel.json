@@ -2,7 +2,29 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/sitemaps.xml", "destination": "/sitemap.xml", "permanent": true }
+  ],
   "rewrites": [
-    { "source": "/((?!api/|assets/|demos/|vocalwave-logo\\.png|cadence-logo\\.png|robots\\.txt|sitemap\\.xml).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!api/|assets/|demos/|vocalwave-logo\\.png|cadence-logo\\.png|pwa-.*\\.png|apple-touch-icon\\.png|manifest\\.webmanifest|sw\\.js|registerSW\\.js|workbox-.*\\.js|robots\\.txt|sitemap\\.xml|googleae9c43d3c1cb8675\\.html).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/googleae9c43d3c1cb8675.html",
+      "headers": [
+        { "key": "Content-Type", "value": "text/html; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache" }
+      ]
+    }
   ]
 }

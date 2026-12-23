@@ -1,0 +1,31 @@
+{
+  "entities": {
+    "GlobalStats": {
+      "title": "GlobalStats",
+      "description": "Public, non-PII aggregate counters for total unique VocalWave users entered and total studio voices generated.",
+      "type": "object",
+      "properties": {
+        "totalUsers": {
+          "type": "integer",
+          "description": "Total number of unique browsers/users that have entered VocalWave."
+        },
+        "totalVoices": {
+          "type": "integer",
+          "description": "Total number of studio voiceovers successfully generated across VocalWave."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest counter increment."
+        }
+      },
+      "required": ["totalUsers", "totalVoices", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/public_stats/{statId}": {
+      "schema": { "$ref": "#/entities/GlobalStats" },
+      "description": "Singleton public aggregate counters document at /public_stats/global. Zero PII stored."
+    }
+  }
+}

@@ -9,11 +9,11 @@
     <title>VocalWave — AI Voice &amp; Video Voiceover Studio</title>
     <meta
       name="description"
-      content="Generate natural AI voice narration, sync voiceovers and captions onto video, and export MP3, WAV, SRT, and VTT files with instant local caching on VocalWave."
+      content="Generate expressive AI voice narration, sync video voiceovers and captions, and export real MP3, WAV, SRT, or VTT locally with VocalWave."
     />
     <meta
       name="keywords"
-      content="VocalWave, AI voice generator, video voiceover studio, text to speech, captions SRT VTT, offline audio player"
+      content="VocalWave, AI voice generator, video voiceover studio, text to speech, captions SRT VTT, offline audio player, podcast dialogue AI"
     />
     <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#09090b" />
@@ -22,16 +22,20 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="VocalWave" />
 
+    <link rel="canonical" href="https://vocalwave-delta.vercel.app/" />
+    <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
+
     <!-- OpenGraph Social Card -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="VocalWave" />
     <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://vocalwave-delta.vercel.app/" />
     <meta property="og:title" content="VocalWave — AI Voice &amp; Video Voiceover Studio" />
     <meta
       property="og:description"
-      content="Generate natural AI voice narration, sync voiceovers and captions onto video, and export MP3, WAV, SRT, and VTT files with instant local caching on VocalWave."
+      content="Generate expressive AI voice narration, sync video voiceovers and captions, and export real MP3, WAV, SRT, or VTT locally with VocalWave."
     />
-    <meta property="og:image" content="/vocalwave-logo.png" />
+    <meta property="og:image" content="https://vocalwave-delta.vercel.app/pwa-512x512.png" />
     <meta property="og:image:alt" content="VocalWave acoustic soundwave logo" />
 
     <!-- Twitter / X Card -->
@@ -39,9 +43,9 @@
     <meta name="twitter:title" content="VocalWave — AI Voice &amp; Video Voiceover Studio" />
     <meta
       name="twitter:description"
-      content="Generate natural AI voice narration, sync voiceovers and captions onto video, and export MP3, WAV, SRT, and VTT files with instant local caching on VocalWave."
+      content="Generate expressive AI voice narration, sync video voiceovers and captions, and export real MP3, WAV, SRT, or VTT locally with VocalWave."
     />
-    <meta name="twitter:image" content="/vocalwave-logo.png" />
+    <meta name="twitter:image" content="https://vocalwave-delta.vercel.app/pwa-512x512.png" />
 
     <link rel="icon" type="image/png" href="/vocalwave-logo.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -53,10 +57,13 @@
         "@type": "WebApplication",
         "name": "VocalWave",
         "alternateName": "VocalWave AI Voice & Video Studio",
+        "url": "https://vocalwave-delta.vercel.app/",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "All",
-        "description": "Generate natural AI voice narration, sync voiceovers and captions onto video, and export MP3, WAV, SRT, and VTT files with instant local caching on VocalWave.",
-        "image": "/vocalwave-logo.png",
+        "browserRequirements": "Requires JavaScript and a modern browser with Web Audio API support.",
+        "inLanguage": ["en", "es", "fr", "de", "ja", "ko", "pt", "it", "hi", "ar", "tr"],
+        "description": "Generate expressive AI voice narration, sync video voiceovers and captions, and export real MP3, WAV, SRT, or VTT locally with VocalWave.",
+        "image": "https://vocalwave-delta.vercel.app/pwa-512x512.png",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -64,11 +71,11 @@
         },
         "featureList": [
           "Instant pre-cached studio voice samples across genders and accents",
-          "Purpose presets with speed, pitch, stability, and emotion controls",
-          "Video Voiceover & Caption Studio with trim, split, and audio ducking",
+          "6-step Voice Generator wizard with solo and two-host podcast dialogue modes",
+          "Video Voiceover & Caption Studio with waveform sync and MP4/WebM export",
           "Automatic multi-provider voice failover with browser fallback",
-          "Local IndexedDB audio library and floating playback bar",
-          "MP3, WAV, SRT, VTT, and WebM export"
+          "Local IndexedDB audio library and live word-by-word caption player",
+          "Real MP3, WAV, SRT, and VTT downloads"
         ]
       }
     </script>
