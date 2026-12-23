@@ -54,6 +54,7 @@ import {
   generateDialogueWithRouter,
   generateSpeechWithRouter,
   rebuildDialogueTrack,
+  resetProviderCooldowns,
   revokeManagedAudioUrl,
 } from './services/ttsRouter';
 import type {
@@ -661,6 +662,7 @@ export default function App() {
               emotion: payload.emotion,
               speed: payload.speed,
               pitch: payload.pitch,
+              autoBreathing: payload.autoBreathing,
               backgroundSound: payload.backgroundSound,
               backgroundVolume: payload.backgroundVolume,
               customBgBlob: payload.customBgBlob,
@@ -675,6 +677,7 @@ export default function App() {
               stability: payload.stability,
               speed: payload.speed,
               pitch: payload.pitch,
+              autoBreathing: payload.autoBreathing,
               backgroundSound: payload.backgroundSound,
               backgroundVolume: payload.backgroundVolume,
               customBgBlob: payload.customBgBlob,
@@ -819,6 +822,7 @@ export default function App() {
         emotion: targetTrack.emotion,
         speed: targetTrack.speed,
         pitch: targetTrack.pitch,
+        autoBreathing: true,
         backgroundSound: 'none',
         backgroundVolume: 0,
         customBgBlob: null,
@@ -905,6 +909,7 @@ export default function App() {
 
   const handleRetryResult = async (track: BriefingTrack) => {
     if (isGenerating) return;
+    resetProviderCooldowns();
     if (lastGeneratePayloadRef.current && resultTrack?.id === track.id) {
       await handleGenerateVoice(lastGeneratePayloadRef.current);
       return;

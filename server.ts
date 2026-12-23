@@ -16,9 +16,12 @@ import {
   synthesizeSpeechWithFreeFallback,
   synthesizeWeilnetWav,
 } from './server/fallbackProviders';
+import { cleanSpeechForExpressivePrimary } from './api/_lib/audioCore';
 import { enforceApiGuard, sanitizeFailureReason } from './api/_lib/security';
 import dialogueHandler from './api/dialogue';
 import scriptHandler from './api/script';
+import backupCHandler from './api/tts/backup-c';
+import backupDHandler from './api/tts/backup-d';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -583,6 +586,8 @@ async function startServer() {
         '/api/script',
         '/api/tts/backup-a',
         '/api/tts/backup-b',
+        '/api/tts/backup-c',
+        '/api/tts/backup-d',
       ],
     });
   });
@@ -667,31 +672,58 @@ async function startServer() {
           ? 'consistent even cadence and steady pitch'
           : stability <= 35
             ? 'expressive vocal variation and natural emotional inflection'
-            : 'balanced natural cadence';
+            : 'balanced natural cadence and lifelike conversational inflection';
       const backgroundSound = sanitizeBackgroundSound(req.body?.backgroundSound);
       const backgroundVolume = Math.min(45, Math.max(5, Number(req.body?.backgroundVolume ?? 18)));
 
-      const ttsInteraction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: cleanPlainTextForSpeech(text, true).slice(0, 3600),
-            annotations: [
+      const preparedText = cleanSpeechForExpressivePrimary(cleanPlainTextForSpeech(text, true)).slice(0, 3600);
+      const hasExpressiveTags =
+        /<(?:breath|laugh|chuckle|gasp|sigh)>/i.test(text) ||
+        /\|[^|]+\|/i.test(text) ||
+        deliveryStyle === 'storytelling' ||
+        emotion === 'warm' ||
+        emotion === 'excited' ||
+        emotion === 'whisper' ||
+        req.body?.autoBreathing === true;
+
+      const candidateModels = hasExpressiveTags
+        ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
+        : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+
+      let rawBase64: string | undefined;
+      let lastModelErr: unknown = null;
+
+      for (const modelName of candidateModels) {
+        try {
+          const ttsInteraction = await audioAi.interactions.create({
+            model: modelName,
+            input: [
               {
-                type: 'speech_metadata',
-                style: `${deliveryStyle}, ${emotion} studio delivery, ${stabilityCue}`,
+                type: 'text',
+                text: preparedText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: `${deliveryStyle}, ${emotion} studio delivery, ${stabilityCue}, natural human breathing between phrases and authentic expressive micro-reactions`,
+                  },
+                ],
               },
             ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: { speech_config: [{ language, voice }] },
-        store: false,
-      });
+            response_format: { type: 'audio' },
+            generation_config: { speech_config: [{ language, voice }] },
+            store: false,
+          });
+          if (ttsInteraction.output_audio?.data) {
+            rawBase64 = ttsInteraction.output_audio.data;
+            break;
+          }
+        } catch (modelErr) {
+          lastModelErr = modelErr;
+        }
+      }
 
-      const rawBase64 = ttsInteraction.output_audio?.data;
       if (!rawBase64) {
+        if (lastModelErr) throw lastModelErr;
         res.setHeader('X-VocalWave-Reason', 'empty-audio-payload');
         res.status(502).json({ error: 'Empty audio from primary engine.' });
         return;
@@ -794,6 +826,14 @@ async function startServer() {
     } catch (err) {
       res.status(503).json({ error: err instanceof Error ? err.message : 'Backup Engine B busy.' });
     }
+  });
+
+  app.post('/api/tts/backup-c', async (req, res) => {
+    await backupCHandler(req, res);
+  });
+
+  app.post('/api/tts/backup-d', async (req, res) => {
+    await backupDHandler(req, res);
   });
 
   app.post('/api/briefing/synthesize', async (req, res) => {

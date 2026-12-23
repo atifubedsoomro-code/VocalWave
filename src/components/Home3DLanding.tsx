@@ -689,11 +689,11 @@ export function Home3DLanding({
 
   return (
     <div ref={containerRef} className="relative w-full">
-      {/* Continuous top hairline scroll bar — docked directly under the locked 56px navbar */}
+      {/* Continuous top hairline scroll bar — docked directly under the locked 64px navbar */}
       <div
         aria-hidden="true"
         style={{ right: dockedRightPx > 0 ? `${dockedRightPx}px` : 0 }}
-        className="fixed top-14 left-0 z-30 h-[2px] pointer-events-none"
+        className="fixed top-16 left-0 z-30 h-[2px] pointer-events-none"
       >
         <div
           className="h-full bg-white/80 transition-[width] duration-75"
@@ -734,8 +734,8 @@ export function Home3DLanding({
         })}
       </div>
 
-      {/* Scrollable 5-Chapter Interactive Showcase */}
-      <div className="relative z-10 w-full px-4 sm:px-6 lg:px-8 space-y-6">
+      {/* Scrollable 5-Chapter Interactive Showcase (pl-20 clears the 44px left rail at >= 1180px) */}
+      <div className="relative z-10 w-full px-4 sm:px-6 lg:px-8 @[1180px]:pl-20 space-y-6">
         {/* CHAPTER 01: Hero & Core Studio Architecture */}
         <section
           ref={(el) => {

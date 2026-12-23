@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   Captions,
   Download,
+  FileUp,
   Film,
   GripVertical,
   Mic,
@@ -9,6 +10,7 @@ import {
   Play,
   Scissors,
   Sliders,
+  Sparkles,
   Trash2,
   Upload,
   Volume2,
@@ -23,6 +25,7 @@ import {
 } from '../lib/exportUtils';
 import { exportVideoToMp4 } from '../lib/mp4Exporter';
 import { formatDuration, getTrackAudioBlob } from '../lib/offlineDb';
+import { importScriptFromFile, SCRIPT_FILE_ACCEPT } from '../lib/scriptImporter';
 import { LoadingWave, LoadingWaveInline } from './LoadingWave';
 import { recordVoiceGenerated } from '../services/globalStats';
 import { generateSpeechWithRouter, revokeManagedAudioUrl } from '../services/ttsRouter';
@@ -41,6 +44,8 @@ interface VideoVoiceoverStudioProps {
 type ActiveTool = 'none' | 'trim' | 'mix' | 'voice' | 'captions';
 
 const ACCEPTED_VIDEO_EXT = /\.(mp4|mov|webm)$/i;
+const SAMPLE_VIDEO_SCRIPT =
+  'Here is how the timeline workflow brings crisp studio narration directly onto your video clip in real time.';
 
 export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProps) {
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -62,9 +67,8 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
   const [voiceoverVolume, setVoiceoverVolume] = useState(1.0);
 
   // Synced AI Voiceover state
-  const [voScript, setVoScript] = useState(
-    'Here is how the timeline workflow brings crisp studio narration directly onto your video clip in real time.'
-  );
+  const [voScript, setVoScript] = useState('');
+  const [isImportingScript, setIsImportingScript] = useState(false);
   const [voVoice, setVoVoice] = useState<GeminiVoice>('Kore');
   const [voAudioUrl, setVoAudioUrl] = useState<string | null>(null);
   const [voBlob, setVoBlob] = useState<Blob | null>(null);
@@ -81,6 +85,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const voAudioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scriptFileInputRef = useRef<HTMLInputElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Resizable two-column split ratio on desktop (@[860px])
@@ -229,6 +234,25 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
       prev.includes(stamp) ? prev : [...prev, stamp].sort((a, b) => a - b)
     );
     toast.success(`Added split marker at ${formatDuration(stamp)}`);
+  };
+
+  const handleImportVoScriptFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setIsImportingScript(true);
+    try {
+      const imported = await importScriptFromFile(file, { maxChars: 5000 });
+      setVoScript(imported.text);
+      const notes: string[] = [imported.formatLabel];
+      if (imported.removedCount > 0) notes.push(`skipped ${imported.removedCount} title/header lines`);
+      if (imported.truncated) notes.push('trimmed to 5,000 characters');
+      toast.success(`Imported script from ${file.name}`, {
+        description: notes.join(' · '),
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not import that file');
+    } finally {
+      setIsImportingScript(false);
+    }
   };
 
   const handleGenerateVoiceover = async () => {
@@ -925,11 +949,51 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
                   </select>
                 </label>
 
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-[#a1a1aa]">Voiceover script</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      ref={scriptFileInputRef}
+                      type="file"
+                      accept={SCRIPT_FILE_ACCEPT}
+                      className="hidden"
+                      onChange={(e) => {
+                        const picked = e.target.files?.[0];
+                        void handleImportVoScriptFile(picked);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={isImportingScript}
+                      onClick={() => scriptFileInputRef.current?.click()}
+                      title="Import script from TXT, MD, Word, Docs, RTF, HTML, or PDF"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 disabled:opacity-50 transition-colors"
+                    >
+                      {isImportingScript ? (
+                        <LoadingWaveInline />
+                      ) : (
+                        <FileUp className="size-3.5" />
+                      )}
+                      Import
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVoScript(SAMPLE_VIDEO_SCRIPT)}
+                      title="Insert a sample voiceover script"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                    >
+                      <Sparkles className="size-3.5" />
+                      Sample
+                    </button>
+                  </div>
+                </div>
+
                 <textarea
                   value={voScript}
                   onChange={(e) => setVoScript(e.target.value)}
                   rows={4}
-                  placeholder="Write voiceover script for this video..."
+                  placeholder="Write, paste, or import a script (TXT, MD, Word, Docs, PDF)..."
                   className="cadence-scroll w-full rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-xs text-white placeholder:text-zinc-400 outline-none focus:border-white/40"
                 />
 

@@ -165,7 +165,13 @@ export function splitScriptIntoChapters(raw: string): ScriptChapter[] {
   }
 
   return chunks.map((text, i) => {
-    const words = text.replace(/\[\d+(?:\.\d+)?s\]/gi, '').trim().split(/\s+/).slice(0, 5);
+    const words = text
+      .replace(/\[\d+(?:\.\d+)?s\]/gi, '')
+      .replace(/<(?:breath|laugh|gasp|sigh|chuckle)>/gi, '')
+      .replace(/\|([^|]+)\|/g, '$1')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 5);
     const label = words.join(' ').replace(/[^a-zA-Z0-9\s-]/g, '').trim() || `Chapter ${i + 1}`;
     return {
       index: i + 1,

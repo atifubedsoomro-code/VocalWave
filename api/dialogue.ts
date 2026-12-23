@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import {
   LANGUAGE_NAMES,
+  cleanSpeechForExpressivePrimary,
   mixBackgroundSoundIntoWav,
   normalizeGeminiVoice,
   sanitizeBackgroundSound,
@@ -90,18 +91,15 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
         model: 'gemini-3.8-flash-tts',
         input: turns.map((turn) => ({
           type: 'text' as const,
-          text: `${turn.speaker}: ${turn.line
-            .replace(/\[0\.5s\]/gi, ', ')
-            .replace(/\[1s\]/gi, '... ')
-            .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')}`,
+          text: `${turn.speaker}: ${cleanSpeechForExpressivePrimary(turn.line)}`,
           annotations: [
             {
               type: 'speech_metadata' as const,
               speaker: turn.speaker,
               style:
                 turn.speaker === 'Elena'
-                  ? `Crisp, insightful lead host, ${deliveryStyle}, ${emotion} tone`
-                  : `Warm, curious co-host, ${deliveryStyle}, ${emotion} tone`,
+                  ? `Crisp, insightful lead host, ${deliveryStyle}, ${emotion} tone, natural human breathing and lifelike conversational inflections`
+                  : `Warm, curious co-host, ${deliveryStyle}, ${emotion} tone, natural human breathing and spontaneous reactions`,
             },
           ],
         })),

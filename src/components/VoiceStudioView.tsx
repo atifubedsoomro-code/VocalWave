@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eraser,
+  FileUp,
   Highlighter,
   Mic,
   Pause,
@@ -54,6 +55,10 @@ import {
   type PronunciationRule,
 } from '../lib/studioExtras';
 import {
+  importScriptFromFile,
+  SCRIPT_FILE_ACCEPT,
+} from '../lib/scriptImporter';
+import {
   generateSpeechWithRouter,
   polishScriptWithAi,
   revokeManagedAudioUrl,
@@ -87,6 +92,7 @@ export interface StudioGeneratePayload {
   stability: number;
   speed: number;
   pitch: number;
+  autoBreathing?: boolean;
   backgroundSound: BackgroundSound;
   backgroundVolume: number;
   customBgBlob?: Blob | null;
@@ -143,7 +149,12 @@ const DELIVERY_DESCRIPTIONS: Record<DeliveryStyle, string> = {
   storytelling: 'Dynamic rhythm and inflection that keeps listeners hooked.',
 };
 
-const DEFAULT_DIALOGUE_TURNS: DialogueTurn[] = [
+const EMPTY_DIALOGUE_TURNS: DialogueTurn[] = [
+  { speaker: 'Elena', line: '' },
+  { speaker: 'Marcus', line: '' },
+];
+
+const SAMPLE_DIALOGUE_TURNS: DialogueTurn[] = [
   {
     speaker: 'Elena',
     line: 'Welcome back to VocalWave Sessions. [0.5s] Today we are talking about why clean pacing beats expensive microphones every single time.',
@@ -181,7 +192,60 @@ function parsePolishedDialogue(raw: string): DialogueTurn[] {
       });
     }
   }
-  return turns.length > 0 ? turns.slice(0, 16) : DEFAULT_DIALOGUE_TURNS;
+  return turns.length > 0 ? turns.slice(0, 16) : EMPTY_DIALOGUE_TURNS;
+}
+
+function parseImportedPodcastTurns(raw: string): { turns: DialogueTurn[]; truncated: boolean } {
+  const hasExplicitSpeakers = /^(?:Elena|Marcus|Host\s*A|Host\s*B)\s*:/im.test(raw);
+  if (hasExplicitSpeakers) {
+    const lines = raw
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const explicit: DialogueTurn[] = [];
+    for (const line of lines) {
+      const match = line.match(/^(Elena|Marcus|Host\s*A|Host\s*B)\s*:\s*(.+)$/i);
+      if (match) {
+        const label = match[1].toLowerCase();
+        explicit.push({
+          speaker: label === 'marcus' || label.endsWith('b') ? 'Marcus' : 'Elena',
+          line: match[2].trim(),
+        });
+      } else if (explicit.length > 0) {
+        explicit[explicit.length - 1].line += ` ${line}`;
+      } else {
+        explicit.push({
+          speaker: explicit.length % 2 === 0 ? 'Elena' : 'Marcus',
+          line,
+        });
+      }
+    }
+    return { turns: explicit.slice(0, 16), truncated: explicit.length > 16 };
+  }
+
+  // Alternate paragraphs: Paragraph 1 -> Host A (Elena), Paragraph 2 -> Host B (Marcus), etc.
+  const paragraphChunks = raw
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\n+/g, ' ').replace(/[ \t]{2,}/g, ' ').trim())
+    .filter(Boolean);
+
+  const units =
+    paragraphChunks.length >= 2
+      ? paragraphChunks
+      : raw
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+  const turns: DialogueTurn[] = units.slice(0, 16).map((line, idx) => ({
+    speaker: idx % 2 === 0 ? 'Elena' : 'Marcus',
+    line,
+  }));
+
+  return {
+    turns: turns.length > 0 ? turns : EMPTY_DIALOGUE_TURNS,
+    truncated: units.length > 16,
+  };
 }
 
 export function VoiceStudioView({
@@ -200,14 +264,13 @@ export function VoiceStudioView({
   const [purpose, setPurpose] = useState<PurposePresetId>('youtube');
   const [title, setTitle] = useState('');
 
-  const [scriptText, setScriptText] = useState(
-    'Most creators spend hours editing visuals, yet viewers decide to stay within the first five seconds of sound. [0.5s] Turn any script into crisp, studio-grade voice narration in seconds.'
-  );
+  const [scriptText, setScriptText] = useState('');
   const [previousScript, setPreviousScript] = useState<string | null>(null);
 
-  const [dialogueTurns, setDialogueTurns] = useState<DialogueTurn[]>(DEFAULT_DIALOGUE_TURNS);
+  const [dialogueTurns, setDialogueTurns] = useState<DialogueTurn[]>(EMPTY_DIALOGUE_TURNS);
   const [previousTurns, setPreviousTurns] = useState<DialogueTurn[] | null>(null);
   const [polishing, setPolishing] = useState(false);
+  const [isImportingScript, setIsImportingScript] = useState(false);
 
   const [voiceId, setVoiceId] = useState<GeminiVoice>(
     initialVoiceId || userPrefs?.voice || 'Kore'
@@ -240,6 +303,7 @@ export function VoiceStudioView({
   const [stability, setStability] = useState<number>(userPrefs?.stability ?? 60);
   const [speed, setSpeed] = useState<number>(userPrefs?.speed ?? 1.0);
   const [pitch, setPitch] = useState<number>(userPrefs?.pitch ?? 0);
+  const [autoBreathing, setAutoBreathing] = useState<boolean>(true);
 
   const [playingBgDemo, setPlayingBgDemo] = useState<BackgroundSound | null>(null);
   const [bgCategoryFilter, setBgCategoryFilter] = useState<
@@ -289,6 +353,9 @@ export function VoiceStudioView({
   }, [testLineUrl]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const turnTextareaRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
+  const activeTurnIndexRef = useRef<number>(0);
+  const scriptFileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedVoice = VOICE_CATALOG.find((v) => v.id === voiceId) || VOICE_CATALOG[0];
   const selectedCoHost = VOICE_CATALOG.find((v) => v.id === secondaryVoiceId) || VOICE_CATALOG[2];
   const selectedPreset = PURPOSE_PRESETS.find((p) => p.id === purpose) || PURPOSE_PRESETS[0];
@@ -304,9 +371,12 @@ export function VoiceStudioView({
     studioMode === 'dialogue'
       ? dialogueTurns.map((t) => `${t.speaker}: ${t.line}`).join('\n')
       : scriptText;
-  const wordCount = activeTextForStats.trim()
-    ? activeTextForStats.trim().split(/\s+/).length
-    : 0;
+  const speakableTextForStats = activeTextForStats
+    .replace(/\[\d+(?:\.\d+)?s\]/gi, ' ')
+    .replace(/<(?:breath|laugh|gasp|sigh|chuckle)>/gi, ' ')
+    .replace(/\|([^|]+)\|/g, '$1')
+    .trim();
+  const wordCount = speakableTextForStats ? speakableTextForStats.split(/\s+/).length : 0;
   const pauseCount = useMemo(() => {
     const matches = activeTextForStats.match(/\[\d+(?:\.\d+)?s\]/gi);
     return matches ? matches.length : 0;
@@ -360,7 +430,7 @@ export function VoiceStudioView({
   const handleLoadSample = () => {
     if (studioMode === 'dialogue') {
       setPreviousTurns(dialogueTurns);
-      setDialogueTurns(DEFAULT_DIALOGUE_TURNS);
+      setDialogueTurns(SAMPLE_DIALOGUE_TURNS);
       if (!title.trim()) setTitle('Two-Host Podcast Episode');
       toast.success('Loaded sample podcast dialogue');
       return;
@@ -369,6 +439,41 @@ export function VoiceStudioView({
     setScriptText(selectedPreset.sampleScript);
     if (!title.trim()) setTitle(`${selectedPreset.category} Voiceover`);
     toast.success('Loaded sample script');
+  };
+
+  const handleImportScriptFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setIsImportingScript(true);
+    try {
+      const imported = await importScriptFromFile(file, {
+        maxChars: studioMode === 'dialogue' ? 0 : 5000,
+      });
+
+      if (studioMode === 'dialogue') {
+        const parsed = parseImportedPodcastTurns(imported.text);
+        setPreviousTurns(dialogueTurns);
+        setDialogueTurns(parsed.turns);
+        const notes: string[] = [`${parsed.turns.length} alternating turns`];
+        if (imported.removedCount > 0) notes.push(`skipped ${imported.removedCount} header/title lines`);
+        if (parsed.truncated) notes.push('first 16 paragraphs kept');
+        toast.success(`Imported ${imported.formatLabel} as podcast`, {
+          description: notes.join(' · '),
+        });
+      } else {
+        setPreviousScript(scriptText);
+        setScriptText(imported.text);
+        const notes: string[] = [`${imported.formatLabel}`];
+        if (imported.removedCount > 0) notes.push(`skipped ${imported.removedCount} title/header lines`);
+        if (imported.truncated) notes.push('trimmed to 5,000 characters');
+        toast.success(`Imported script from ${file.name}`, {
+          description: notes.join(' · '),
+        });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not import that file');
+    } finally {
+      setIsImportingScript(false);
+    }
   };
 
   const handlePolishScript = async () => {
@@ -424,22 +529,47 @@ export function VoiceStudioView({
     }
   };
 
-  const insertPauseTag = (tag: '[0.5s]' | '[1s]') => {
+  const insertScriptCue = (cue: string) => {
+    if (studioMode === 'dialogue') {
+      const targetIdx = Math.min(
+        Math.max(0, activeTurnIndexRef.current),
+        Math.max(0, dialogueTurns.length - 1)
+      );
+      const el = turnTextareaRefs.current[targetIdx];
+      const currentLine = dialogueTurns[targetIdx]?.line ?? '';
+      if (!el) {
+        updateTurn(targetIdx, { line: `${currentLine.trim()} ${cue} `.trimStart() });
+        return;
+      }
+      const start = el.selectionStart ?? currentLine.length;
+      const end = el.selectionEnd ?? currentLine.length;
+      const next = `${currentLine.slice(0, start)} ${cue} ${currentLine.slice(end)}`
+        .replace(/\s{2,}/g, ' ')
+        .trimStart();
+      updateTurn(targetIdx, { line: next });
+      requestAnimationFrame(() => {
+        el.focus();
+        const cursor = Math.min(next.length, start + cue.length + 2);
+        el.setSelectionRange(cursor, cursor);
+      });
+      return;
+    }
+
     const el = textareaRef.current;
     if (!el) {
-      setScriptText((prev) => `${prev.trim()} ${tag} `);
+      setScriptText((prev) => `${prev.trim()} ${cue} `);
       return;
     }
     const start = el.selectionStart ?? scriptText.length;
     const end = el.selectionEnd ?? scriptText.length;
-    const next = `${scriptText.slice(0, start)} ${tag} ${scriptText.slice(end)}`.replace(
+    const next = `${scriptText.slice(0, start)} ${cue} ${scriptText.slice(end)}`.replace(
       /\s{2,}/g,
       ' '
     );
     setScriptText(next);
     requestAnimationFrame(() => {
       el.focus();
-      const cursor = Math.min(next.length, start + tag.length + 2);
+      const cursor = Math.min(next.length, start + cue.length + 2);
       el.setSelectionRange(cursor, cursor);
     });
   };
@@ -673,6 +803,7 @@ export function VoiceStudioView({
       stability,
       speed,
       pitch,
+      autoBreathing,
       backgroundSound: customBgBlob ? 'none' : backgroundSound,
       backgroundVolume,
       customBgBlob: customBgBlob || null,
@@ -699,6 +830,7 @@ export function VoiceStudioView({
     stability,
     speed,
     pitch,
+    autoBreathing,
     backgroundSound,
     backgroundVolume,
     customBgBlob,
@@ -739,6 +871,7 @@ export function VoiceStudioView({
         stability,
         speed,
         pitch,
+        autoBreathing,
         backgroundSound: customBgBlob ? 'none' : backgroundSound,
         backgroundVolume,
         customBgBlob: customBgBlob || null,
@@ -799,6 +932,7 @@ export function VoiceStudioView({
           stability,
           speed,
           pitch,
+          autoBreathing,
           backgroundSound: customBgBlob ? 'none' : backgroundSound,
           backgroundVolume,
           customBgBlob: customBgBlob || null,
@@ -1090,22 +1224,76 @@ export function VoiceStudioView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {studioMode === 'solo' && (
+                  <button
+                    type="button"
+                    onClick={() => insertScriptCue('[0.5s]')}
+                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
+                  >
+                    + 0.5s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertScriptCue('[1s]')}
+                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
+                  >
+                    + 1s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertScriptCue('<breath>')}
+                    title="Insert natural human inhale breath cue"
+                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                  >
+                    + Breath
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertScriptCue('<laugh>')}
+                    title="Insert realistic human laugh cue"
+                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                  >
+                    + Laugh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertScriptCue('<gasp>')}
+                    title="Insert realistic surprise gasp cue"
+                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                  >
+                    + Gasp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertScriptCue('<sigh>')}
+                    title="Insert natural exhale sigh cue"
+                    className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
+                  >
+                    + Sigh
+                  </button>
+
+                  {studioMode === 'dialogue' && (
                     <>
                       <button
                         type="button"
-                        onClick={() => insertPauseTag('[0.5s]')}
+                        onClick={() => insertScriptCue('|yeah|')}
+                        title="Insert natural listener agreement reaction"
                         className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
                       >
-                        + 0.5s pause
+                        |yeah|
                       </button>
                       <button
                         type="button"
-                        onClick={() => insertPauseTag('[1s]')}
+                        onClick={() => insertScriptCue('|mhm|')}
+                        title="Insert natural conversational backchannel"
                         className="min-h-[44px] rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-xs text-zinc-200 hover:border-white/45 transition-colors"
                       >
-                        + 1s pause
+                        |mhm|
                       </button>
+                    </>
+                  )}
+
+                  {studioMode === 'solo' && (
+                    <>
                       <button
                         type="button"
                         onClick={handleWrapEmphasis}
@@ -1127,13 +1315,44 @@ export function VoiceStudioView({
                     </>
                   )}
 
+                  <input
+                    ref={scriptFileInputRef}
+                    type="file"
+                    accept={SCRIPT_FILE_ACCEPT}
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      void handleImportScriptFile(picked);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={isImportingScript}
+                    onClick={() => scriptFileInputRef.current?.click()}
+                    title="Import script from TXT, MD, Word (.docx/.doc), Google Docs, RTF, HTML, or PDF (titles and headers are removed automatically)"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 disabled:opacity-50 transition-colors"
+                  >
+                    {isImportingScript ? (
+                      <LoadingWaveInline />
+                    ) : (
+                      <FileUp className="size-3.5" />
+                    )}
+                    {isImportingScript ? 'Importing...' : 'Import file'}
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleLoadSample}
+                    title={
+                      studioMode === 'dialogue'
+                        ? 'Insert a sample two-host podcast script'
+                        : 'Insert a sample script'
+                    }
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-xs font-medium text-zinc-200 hover:border-white/45 transition-colors"
                   >
                     <Sparkles className="size-3.5" />
-                    Load sample
+                    Sample
                   </button>
 
                   {((studioMode === 'solo' && previousScript !== null) ||
@@ -1277,9 +1496,15 @@ export function VoiceStudioView({
                         </div>
 
                         <textarea
+                          ref={(el) => {
+                            turnTextareaRefs.current[idx] = el;
+                          }}
                           rows={2}
                           value={turn.line}
                           dir={language === 'ur-PK' ? 'rtl' : 'ltr'}
+                          onFocus={() => {
+                            activeTurnIndexRef.current = idx;
+                          }}
                           onChange={(e) => updateTurn(idx, { line: e.target.value })}
                           placeholder={`What does ${turn.speaker === 'Marcus' ? 'Host B' : 'Host A'} say?`}
                           className={`w-full resize-none rounded-lg border border-transparent bg-white/[0.04] p-2.5 text-sm text-white placeholder:text-zinc-400 outline-none focus:border-white/35 ${
@@ -1304,6 +1529,9 @@ export function VoiceStudioView({
                       {wordCount} words · ~{estSeconds}s estimated
                     </span>
                   </div>
+                  <p className="text-xs text-zinc-400">
+                    Import a TXT, MD, Word, Docs, or PDF file and each paragraph automatically alternates between Host A and Host B (titles and headers are skipped).
+                  </p>
                 </div>
               )}
 
@@ -1649,6 +1877,37 @@ export function VoiceStudioView({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Natural Human Breathing & Micro-Reactions */}
+              <div className="border-t border-white/10 pt-5">
+                <button
+                  type="button"
+                  onClick={() => setAutoBreathing((v) => !v)}
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-4 rounded-xl border p-4 text-left transition-colors ${
+                    autoBreathing
+                      ? 'border-white/40 bg-white/[0.07] text-white'
+                      : 'border-[#27272a] bg-[#09090b] text-zinc-300 hover:border-white/30'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white">Auto natural breathing</p>
+                    <p className="mt-1 text-xs text-[#a1a1aa] leading-relaxed">
+                      Blends organic inhales and conversational pauses between longer sentences alongside your manual cues.
+                    </p>
+                  </div>
+                  <span
+                    className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                      autoBreathing ? 'bg-white' : 'bg-zinc-700'
+                    }`}
+                  >
+                    <span
+                      className={`size-5 rounded-full transition-transform ${
+                        autoBreathing ? 'translate-x-5 bg-black' : 'translate-x-0 bg-zinc-300'
+                      }`}
+                    />
+                  </span>
+                </button>
               </div>
             </div>
           )}

@@ -39,12 +39,15 @@ export interface RouterOptions {
   stability?: number;
   speed?: number;
   pitch?: number;
+  autoBreathing?: boolean;
   backgroundSound?: BackgroundSound;
   backgroundVolume?: number;
   customBgBlob?: Blob | null;
   globalTimeoutMs?: number;
   skipBrowserFallback?: boolean;
   partLabelPrefix?: string;
+  quietLifecycle?: boolean;
+  sessionSkipped?: Set<string>;
   onStatusUpdate?: (stepMessage: string, providerName?: string) => void;
 }
 
@@ -57,6 +60,7 @@ export interface DialogueRouterOptions {
   emotion?: EmotionTag;
   speed?: number;
   pitch?: number;
+  autoBreathing?: boolean;
   backgroundSound?: BackgroundSound;
   backgroundVolume?: number;
   customBgBlob?: Blob | null;
@@ -74,6 +78,63 @@ export interface RouterResult {
 }
 
 const activeObjectUrls = new Set<string>();
+
+interface CooldownEntry {
+  failures: number;
+  blockedUntil: number;
+}
+
+const PROVIDER_COOLDOWN_MS = 3 * 60 * 1000;
+const MAX_ENGINE_RETRIES_BEFORE_SKIP = 2;
+const providerCooldowns = new Map<string, CooldownEntry>();
+
+export function resetProviderCooldowns(): void {
+  providerCooldowns.clear();
+}
+
+function isPermanentOrQuotaFailure(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  return (
+    lower.includes('no-api-key') ||
+    lower.includes('429') ||
+    lower.includes('quota') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('permission') ||
+    lower.includes('403')
+  );
+}
+
+function isProviderBlocked(providerId: string, sessionSkipped?: Set<string>): boolean {
+  if (sessionSkipped?.has(providerId)) return true;
+  const entry = providerCooldowns.get(providerId);
+  if (!entry) return false;
+  if (entry.blockedUntil > Date.now()) return true;
+  if (entry.blockedUntil > 0 && entry.blockedUntil <= Date.now()) {
+    providerCooldowns.delete(providerId);
+  }
+  return false;
+}
+
+function markProviderFailure(
+  providerId: string,
+  reason: string,
+  sessionSkipped?: Set<string>
+): void {
+  const prev = providerCooldowns.get(providerId) || { failures: 0, blockedUntil: 0 };
+  const immediate = isPermanentOrQuotaFailure(reason);
+  const failures = immediate ? MAX_ENGINE_RETRIES_BEFORE_SKIP : prev.failures + 1;
+  const blockedUntil =
+    failures >= MAX_ENGINE_RETRIES_BEFORE_SKIP ? Date.now() + PROVIDER_COOLDOWN_MS : 0;
+  providerCooldowns.set(providerId, { failures, blockedUntil });
+  if (failures >= MAX_ENGINE_RETRIES_BEFORE_SKIP) {
+    sessionSkipped?.add(providerId);
+  }
+}
+
+function markProviderSuccess(providerId: string, sessionSkipped?: Set<string>): void {
+  providerCooldowns.delete(providerId);
+  sessionSkipped?.delete(providerId);
+}
 
 export function registerManagedAudioUrl(blob: Blob): string {
   const url = URL.createObjectURL(blob);
@@ -121,11 +182,49 @@ function combineSignals(signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
+function formatTextForExpressivePrimary(raw: string, autoBreathing?: boolean): string {
+  let prepared = raw
+    .replace(/\[0\.5s\]/gi, ', ')
+    .replace(/\[1s\]/gi, '... ')
+    .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')
+    .replace(/<(?!\/?(?:breath|laugh|gasp|sigh|chuckle)\b)[^>]+>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    autoBreathing &&
+    prepared.length > 75 &&
+    !/<(?:breath|sigh)>/i.test(prepared)
+  ) {
+    const sentences = prepared.split(/(?<=[.!?۔؟])\s+/);
+    if (sentences.length >= 2) {
+      let inserted = 0;
+      prepared = sentences
+        .map((sentence, idx) => {
+          if (idx > 0 && idx % 2 === 1 && inserted < 4) {
+            inserted += 1;
+            return `<breath> ${sentence}`;
+          }
+          return sentence;
+        })
+        .join(' ');
+    }
+  }
+
+  return prepared;
+}
+
 function formatTextWithPauses(raw: string): string {
   return raw
     .replace(/\[0\.5s\]/gi, ', ')
     .replace(/\[1s\]/gi, '... ')
     .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')
+    .replace(/<laugh>/gi, ', ha ha, ')
+    .replace(/<chuckle>/gi, ', heh, ')
+    .replace(/<gasp>/gi, '! ')
+    .replace(/<(?:breath|sigh)>/gi, ', ... ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\|([^|]+)\|/g, ', $1, ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -136,7 +235,7 @@ function formatTextWithPauses(raw: string): string {
  * Never drops trailing text.
  */
 export function splitTextForEngine(raw: string, maxChars: number): string[] {
-  const cleaned = formatTextWithPauses(raw);
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
   if (!cleaned) return [];
   if (cleaned.length <= maxChars) return [cleaned];
 
@@ -280,7 +379,6 @@ function pickBestBrowserVoice(language: string): SpeechSynthesisVoice | null {
     ];
 
     const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
-    // Never substitute an English voice when the user requested a non-English language like Urdu
     if (matching.length === 0) {
       return langPrefix === 'en' ? voices[0] : null;
     }
@@ -349,8 +447,6 @@ function speakWithBrowserFallback(
 }
 
 // Language-gated map for Backup Engine A (Weilnet / TikTok TTS).
-// Urdu (ur-PK), Hindi, Arabic, Italian, and Turkish are intentionally omitted so
-// Backup A never reads them with an English voice.
 const WEILNET_LANGUAGE_VOICES: Partial<Record<LanguageCode, Record<string, string>>> = {
   'en-US': {
     Kore: 'en_us_001',
@@ -434,6 +530,19 @@ const BACKUP_B_SUPPORTED_LANGUAGES = new Set<LanguageCode>([
   'ur-PK',
 ]);
 
+const BACKUP_C_SUPPORTED_LANGUAGES = BACKUP_B_SUPPORTED_LANGUAGES;
+
+const BACKUP_D_SUPPORTED_LANGUAGES = new Set<LanguageCode>([
+  'en-US',
+  'en-GB',
+  'ja-JP',
+  'ko-KR',
+  'fr-FR',
+  'es-ES',
+  'de-DE',
+  'ar-XA',
+]);
+
 async function fetchDirectWeilnetChunks(
   text: string,
   language: LanguageCode,
@@ -449,7 +558,7 @@ async function fetchDirectWeilnetChunks(
     throw new Error(`Backup A has no voice for ${language}`);
   }
 
-  const subParts = splitTextForEngine(text, 260);
+  const subParts = splitTextForEngine(formatTextWithPauses(text), 260);
   if (subParts.length === 0) {
     throw new Error('Empty script text.');
   }
@@ -491,6 +600,7 @@ function createOrderedProviders(
   const emotion = options.emotion || 'professional';
   const stability = options.stability ?? 60;
   const backgroundVolume = options.backgroundVolume ?? 18;
+  const autoBreathing = Boolean(options.autoBreathing);
 
   const primaryVoiceEngine: TTSProvider = {
     id: 'primary-voice-engine',
@@ -503,12 +613,13 @@ function createOrderedProviders(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: formatTextWithPauses(text),
+          text: formatTextForExpressivePrimary(text, autoBreathing),
           voice: voiceId === 'Elena' ? 'Kore' : voiceId,
           language,
           deliveryStyle,
           emotion,
           stability,
+          autoBreathing,
           backgroundSound: requestBgSound,
           backgroundVolume,
           strictPrimary: true,
@@ -601,9 +712,79 @@ function createOrderedProviders(
     },
   };
 
-  return [primaryVoiceEngine, backupEngineA, backupEngineB].filter((p) =>
-    p.supportsLanguage(language)
-  );
+  const backupEngineC: TTSProvider = {
+    id: 'backup-engine-c',
+    name: 'Backup Engine C',
+    maxChars: 1800,
+    timeoutMs: 35000,
+    supportsLanguage: (lang) => BACKUP_C_SUPPORTED_LANGUAGES.has(lang),
+    generate: async (text, voiceId, signal, requestBgSound) => {
+      const res = await fetch('/api/tts/backup-c', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: formatTextWithPauses(text),
+          voice: voiceId,
+          language,
+          backgroundSound: requestBgSound,
+          backgroundVolume,
+        }),
+        signal,
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || ct.includes('text/html') || ct.includes('application/json')) {
+        throw new Error(`Backup C HTTP ${res.status}`);
+      }
+      const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
+      return {
+        blob: normalizeAudioBlob(await res.blob(), 'audio/mpeg'),
+        bgMixed,
+      };
+    },
+  };
+
+  const backupEngineD: TTSProvider = {
+    id: 'backup-engine-d',
+    name: 'Backup Engine D',
+    maxChars: 1800,
+    timeoutMs: 35000,
+    supportsLanguage: (lang) => BACKUP_D_SUPPORTED_LANGUAGES.has(lang),
+    generate: async (text, voiceId, signal, requestBgSound) => {
+      const res = await fetch('/api/tts/backup-d', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: formatTextWithPauses(text),
+          voice: voiceId,
+          language,
+          backgroundSound: requestBgSound,
+          backgroundVolume,
+        }),
+        signal,
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || ct.includes('text/html') || ct.includes('application/json')) {
+        throw new Error(`Backup D HTTP ${res.status}`);
+      }
+      const bgMixed = res.headers.get('x-vocalwave-bgmixed') === '1';
+      const fallbackMime = ct.includes('wav') ? 'audio/wav' : 'audio/mpeg';
+      return {
+        blob: normalizeAudioBlob(await res.blob(), fallbackMime),
+        bgMixed,
+      };
+    },
+  };
+
+  const supported = [
+    primaryVoiceEngine,
+    backupEngineA,
+    backupEngineB,
+    backupEngineC,
+    backupEngineD,
+  ].filter((p) => p.supportsLanguage(language));
+
+  const ready = supported.filter((p) => !isProviderBlocked(p.id, options.sessionSkipped));
+  return ready.length > 0 ? ready : supported.filter((p) => p.id !== 'primary-voice-engine');
 }
 
 async function applyBackgroundOnce(
@@ -627,8 +808,9 @@ async function applyBackgroundOnce(
 
 export async function generateSpeechWithRouter(options: RouterOptions): Promise<RouterResult> {
   const language = options.language || 'en-US';
-  const cleanedFullText = formatTextWithPauses(options.text);
-  if (!cleanedFullText) {
+  const rawInput = options.text.replace(/\s+/g, ' ').trim();
+  const speakableCheck = formatTextWithPauses(rawInput);
+  if (!rawInput || !speakableCheck) {
     throw new Error('Please enter a script before generating.');
   }
 
@@ -646,24 +828,32 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
   const desiredBg = options.backgroundSound || 'none';
 
   try {
-    options.onStatusUpdate?.('Analyzing script, pauses, and tone...');
+    if (!options.quietLifecycle) {
+      options.onStatusUpdate?.('Analyzing script, pauses, and tone...');
+    }
 
     for (let i = 0; i < providers.length; i++) {
       if (masterController.signal.aborted) break;
 
       const provider = providers[i];
-      const parts = splitTextForEngine(cleanedFullText, provider.maxChars);
+      const sourceText =
+        provider.id === 'primary-voice-engine'
+          ? formatTextForExpressivePrimary(rawInput, options.autoBreathing)
+          : formatTextWithPauses(rawInput);
+      const parts = splitTextForEngine(sourceText, provider.maxChars);
       if (parts.length === 0) {
         throw new Error('Please enter a script before generating.');
       }
 
       if (i === 0) {
-        options.onStatusUpdate?.(
-          parts.length > 1
-            ? `Part 1 of ${parts.length} · Connecting to ${provider.name}...`
-            : `Connecting to ${provider.name}...`,
-          provider.name
-        );
+        if (!options.quietLifecycle || parts.length > 1) {
+          options.onStatusUpdate?.(
+            parts.length > 1
+              ? `Part 1 of ${parts.length} · Connecting to ${provider.name}...`
+              : `Connecting to ${provider.name}...`,
+            provider.name
+          );
+        }
       } else {
         options.onStatusUpdate?.(
           `${providers[i - 1].name} busy — switching to ${provider.name}...`,
@@ -720,6 +910,7 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
           }
           lastReason =
             err instanceof Error && err.message ? err.message : lastReason || 'engine-error';
+          markProviderFailure(provider.id, lastReason, options.sessionSkipped);
           break;
         }
       }
@@ -727,6 +918,8 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
       if (providerFailed || partBlobs.length !== parts.length) {
         continue;
       }
+
+      markProviderSuccess(provider.id, options.sessionSkipped);
 
       let finalBlob: Blob;
       if (partBlobs.length > 1) {
@@ -747,7 +940,9 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
         );
       }
 
-      options.onStatusUpdate?.('Mastering audio output...', provider.name);
+      if (!options.quietLifecycle) {
+        options.onStatusUpdate?.('Mastering audio output...', provider.name);
+      }
       const durationSec = await measureBlobDurationSec(finalBlob);
       const audioUrl = registerManagedAudioUrl(finalBlob);
       return {
@@ -774,7 +969,7 @@ export async function generateSpeechWithRouter(options: RouterOptions): Promise<
       'Browser Speech'
     );
     const durationSec = await speakWithBrowserFallback(
-      cleanedFullText,
+      speakableCheck,
       language,
       options.speed,
       options.pitch
@@ -844,6 +1039,7 @@ export async function generateDialogueWithRouter(
   const lineBlobs: Blob[] = [];
   let usedBackup = false;
   let lastProvider = 'Primary Voice Engine';
+  const sessionSkipped = new Set<string>();
 
   for (let i = 0; i < cleanedTurns.length; i++) {
     const turn = cleanedTurns[i];
@@ -862,10 +1058,13 @@ export async function generateDialogueWithRouter(
       emotion: options.emotion || 'calm',
       speed: options.speed,
       pitch: options.pitch,
+      autoBreathing: options.autoBreathing,
       backgroundSound: 'none',
       backgroundVolume: 0,
       customBgBlob: null,
       skipBrowserFallback: true,
+      quietLifecycle: true,
+      sessionSkipped,
       partLabelPrefix: `Line ${i + 1}/${cleanedTurns.length}`,
       onStatusUpdate: options.onStatusUpdate,
     });
@@ -894,7 +1093,7 @@ export async function generateDialogueWithRouter(
   return {
     audioUrl: rebuilt.audioUrl,
     blob: rebuilt.blob,
-    providerUsed: usedBackup ? 'Backup Voice Engine' : lastProvider,
+    providerUsed: usedBackup ? lastProvider : 'Primary Voice Engine',
     usedBrowserFallback: false,
     durationSec: rebuilt.durationSec,
     lineBlobs,

@@ -276,34 +276,38 @@ export function GenerationSidebar({
             </p>
           </div>
 
-          {/* 2. Live Step-by-Step Progress */}
-          {steps.length > 0 && (
-            <div className="space-y-2.5 border-t border-white/12 pt-4">
-              <p className="text-xs font-medium text-zinc-300">Progress</p>
-              <ol className="cadence-scroll max-h-48 space-y-2 overflow-y-auto pr-1">
-                {steps.map((step, idx) => (
-                  <li key={step.id} className="flex items-start gap-2.5 text-xs">
-                    <span
-                      className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-xs ${
-                        step.status === 'done'
-                          ? 'bg-white text-black'
-                          : 'border border-white/40 text-white'
-                      }`}
-                    >
-                      {step.status === 'done' ? '✓' : idx + 1}
-                    </span>
-                    <span
-                      className={
-                        step.status === 'done' ? 'text-zinc-300' : 'text-white font-medium'
-                      }
-                    >
-                      {step.text}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
+          {/* 2. Live Step-by-Step Progress (3 latest items at a time) */}
+          {steps.length > 0 && (() => {
+            const visibleSteps = steps.slice(-3);
+            const offset = steps.length - visibleSteps.length;
+            return (
+              <div className="space-y-2.5 border-t border-white/12 pt-4">
+                <p className="text-xs font-medium text-zinc-300">Progress</p>
+                <ol className="space-y-2">
+                  {visibleSteps.map((step, idx) => (
+                    <li key={step.id} className="flex items-start gap-2.5 text-xs">
+                      <span
+                        className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-xs ${
+                          step.status === 'done'
+                            ? 'bg-white text-black'
+                            : 'border border-white/40 text-white'
+                        }`}
+                      >
+                        {step.status === 'done' ? '✓' : offset + idx + 1}
+                      </span>
+                      <span
+                        className={
+                          step.status === 'done' ? 'text-zinc-300' : 'text-white font-medium'
+                        }
+                      >
+                        {step.text}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })()}
 
           {/* Genuine acoustic loading wave while generating without result yet */}
           {isGenerating && !resultTrack && (

@@ -1,11 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
 import {
   LANGUAGE_NAMES,
-  cleanSpeechForServerless,
+  cleanSpeechForExpressivePrimary,
   mixBackgroundSoundIntoWav,
   normalizeGeminiVoice,
   sanitizeBackgroundSound,
+  synthesizeBackupDAudioBuffer,
   synthesizeGoogleTranslateMp3Buffer,
+  synthesizeSoundOfTextMp3Buffer,
   synthesizeWeilnetMp3Buffer,
 } from './_lib/audioCore.js';
 import {
@@ -55,69 +57,85 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
       ? 'consistent even cadence and steady pitch'
       : stability <= 35
         ? 'expressive vocal variation and natural emotional inflection'
-        : 'balanced natural cadence';
+        : 'balanced natural cadence and lifelike conversational inflection';
   const backgroundSound = sanitizeBackgroundSound(body.backgroundSound);
   const backgroundVolume = Math.min(45, Math.max(5, Number(body.backgroundVolume ?? 18)));
   const strictPrimary = body.strictPrimary === true;
+
+  const preparedText = cleanSpeechForExpressivePrimary(rawText).slice(0, 3600);
+  const hasExpressiveTags =
+    /<(?:breath|laugh|chuckle|gasp|sigh)>/i.test(rawText) ||
+    /\|[^|]+\|/i.test(rawText) ||
+    deliveryStyle === 'storytelling' ||
+    emotion === 'warm' ||
+    emotion === 'excited' ||
+    emotion === 'whisper' ||
+    body.autoBreathing === true;
+
+  const candidateModels = hasExpressiveTags
+    ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
+    : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
 
   let failureReason = 'no-api-key';
 
   // 1. Primary: Gemini TTS via server-side secret GEMINI_API_KEY
   if (process.env.GEMINI_API_KEY) {
-    try {
-      const audioAi = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        apiVersion: 'v1beta',
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
+    const audioAi = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
         },
-      });
+      },
+    });
 
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: cleanSpeechForServerless(rawText).slice(0, 3600),
-            annotations: [
-              {
-                type: 'speech_metadata',
-                style: `${deliveryStyle}, ${emotion} studio delivery, ${stabilityCue}`,
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: { speech_config: [{ language, voice }] },
-        store: false,
-      });
+    for (const modelName of candidateModels) {
+      try {
+        const interaction = await audioAi.interactions.create({
+          model: modelName,
+          input: [
+            {
+              type: 'text',
+              text: preparedText,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: `${deliveryStyle}, ${emotion} studio delivery, ${stabilityCue}, natural human breathing between phrases and authentic expressive micro-reactions`,
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: { speech_config: [{ language, voice }] },
+          store: false,
+        });
 
-      const rawBase64 = interaction.output_audio?.data;
-      if (rawBase64) {
-        const finalBase64 =
-          backgroundSound !== 'none'
-            ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
-            : rawBase64;
-        const buf = Buffer.from(finalBase64, 'base64');
-        res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
-        res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
-        res.status(200).send(buf);
-        return;
+        const rawBase64 = interaction.output_audio?.data;
+        if (rawBase64) {
+          const finalBase64 =
+            backgroundSound !== 'none'
+              ? mixBackgroundSoundIntoWav(rawBase64, backgroundSound, backgroundVolume)
+              : rawBase64;
+          const buf = Buffer.from(finalBase64, 'base64');
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('X-VocalWave-Provider', 'Primary Voice Engine');
+          res.setHeader('X-VocalWave-BgMixed', backgroundSound !== 'none' ? '1' : '0');
+          res.status(200).send(buf);
+          return;
+        }
+        failureReason = 'empty-audio-payload';
+      } catch (err) {
+        failureReason = sanitizeFailureReason(err);
+        console.warn(`[api/tts] Primary engine (${modelName}) error:`, failureReason);
       }
-      failureReason = 'empty-audio-payload';
-    } catch (err) {
-      failureReason = sanitizeFailureReason(err);
-      console.warn('[api/tts] Primary engine error:', failureReason);
     }
   }
 
   res.setHeader('X-VocalWave-Reason', failureReason);
 
   // When called from VocalWave's client circuit-breaker router, return 503 so
-  // Backup Engine A & Backup Engine B run cleanly with accurate UI status updates.
+  // Backup Engines A–D run cleanly with accurate UI status updates.
   if (strictPrimary) {
     res.status(503).json({
       error: 'Primary voice engine unavailable; failing over.',
@@ -142,6 +160,24 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
     res.setHeader('X-VocalWave-Provider', 'Backup Engine B');
     res.setHeader('X-VocalWave-BgMixed', '0');
     res.status(200).send(mp3B);
+    return;
+  }
+
+  const mp3C = await synthesizeSoundOfTextMp3Buffer(rawText.slice(0, 5000), language);
+  if (mp3C) {
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('X-VocalWave-Provider', 'Backup Engine C');
+    res.setHeader('X-VocalWave-BgMixed', '0');
+    res.status(200).send(mp3C);
+    return;
+  }
+
+  const resD = await synthesizeBackupDAudioBuffer(rawText.slice(0, 5000), language);
+  if (resD) {
+    res.setHeader('Content-Type', resD.mimeType);
+    res.setHeader('X-VocalWave-Provider', 'Backup Engine D');
+    res.setHeader('X-VocalWave-BgMixed', '0');
+    res.status(200).send(resD.buffer);
     return;
   }
 

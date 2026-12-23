@@ -461,13 +461,27 @@ export const GOOGLE_TRANSLATE_LANG: Record<string, string> = {
   'ur-PK': 'ur',
 };
 
+export function cleanSpeechForExpressivePrimary(raw: string): string {
+  return raw
+    .replace(/\[0\.5s\]/gi, ', ')
+    .replace(/\[1s\]/gi, '... ')
+    .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')
+    .replace(/<(?!\/?(?:breath|laugh|gasp|sigh|chuckle)\b)[^>]+>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function cleanSpeechForServerless(raw: string): string {
   return raw
     .replace(/\[0\.5s\]/gi, ', ')
     .replace(/\[1s\]/gi, '... ')
     .replace(/\[(\d+(?:\.\d+)?)s\]/gi, '... ')
+    .replace(/<laugh>/gi, ', ha ha, ')
+    .replace(/<chuckle>/gi, ', heh, ')
+    .replace(/<gasp>/gi, '! ')
+    .replace(/<(?:breath|sigh)>/gi, ', ... ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/\|([^|]+)\|/g, '$1')
+    .replace(/\|([^|]+)\|/g, ', $1, ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -531,6 +545,41 @@ function stripMp3MetadataTags(buf: Buffer, stripLeadingId3: boolean): Buffer {
 export function concatMp3Chunks(buffers: Buffer[]): Buffer {
   if (buffers.length === 1) return buffers[0];
   return Buffer.concat(buffers.map((buf, idx) => stripMp3MetadataTags(buf, idx > 0)));
+}
+
+function extractWavPcmData(wavBuf: Buffer): {
+  header: Buffer;
+  pcm: Buffer;
+} | null {
+  if (wavBuf.length < 44 || wavBuf.toString('ascii', 0, 4) !== 'RIFF') return null;
+  let offset = 12;
+  while (offset + 8 <= wavBuf.length) {
+    const chunkId = wavBuf.toString('ascii', offset, offset + 4);
+    const chunkSize = wavBuf.readUInt32LE(offset + 4);
+    if (chunkId === 'data') {
+      const dataStart = offset + 8;
+      const dataEnd = Math.min(wavBuf.length, dataStart + chunkSize);
+      return {
+        header: wavBuf.subarray(0, dataStart),
+        pcm: wavBuf.subarray(dataStart, dataEnd),
+      };
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+  return null;
+}
+
+export function concatWavBuffers(buffers: Buffer[]): Buffer | null {
+  if (buffers.length === 0) return null;
+  if (buffers.length === 1) return buffers[0];
+  const parsed = buffers.map(extractWavPcmData);
+  if (parsed.some((p) => !p)) return buffers[0];
+  const parts = parsed as { header: Buffer; pcm: Buffer }[];
+  const baseHeader = Buffer.from(parts[0].header);
+  const combinedPcm = Buffer.concat(parts.map((p) => p.pcm));
+  baseHeader.writeUInt32LE(combinedPcm.length + baseHeader.length - 8, 4);
+  baseHeader.writeUInt32LE(combinedPcm.length, baseHeader.length - 4);
+  return Buffer.concat([baseHeader, combinedPcm]);
 }
 
 async function fetchSingleWeilnetMp3(chunk: string, voiceId: string): Promise<Buffer | null> {
@@ -612,6 +661,171 @@ export async function synthesizeGoogleTranslateMp3Buffer(
   return buffers.length > 0 ? concatMp3Chunks(buffers) : null;
 }
 
+export const SOUND_OF_TEXT_VOICES: Record<string, string> = {
+  'en-US': 'en-US',
+  'en-GB': 'en-GB',
+  'es-ES': 'es-ES',
+  'fr-FR': 'fr-FR',
+  'de-DE': 'de-DE',
+  'ja-JP': 'ja-JP',
+  'ko-KR': 'ko-KR',
+  'pt-BR': 'pt-BR',
+  'it-IT': 'it-IT',
+  'hi-IN': 'hi-IN',
+  'ar-XA': 'ar-SA',
+  'tr-TR': 'tr-TR',
+  'ur-PK': 'ur-PK',
+};
+
+async function fetchSingleSoundOfTextMp3(chunk: string, voiceCode: string): Promise<Buffer | null> {
+  try {
+    const createRes = await fetch('https://api.soundoftext.com/sounds', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'VocalWave-Studio/1.0',
+      },
+      body: JSON.stringify({
+        engine: 'Google',
+        data: { text: chunk, voice: voiceCode },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!createRes.ok) return null;
+    const createJson = (await createRes.json()) as { success?: boolean; id?: string };
+    if (!createJson?.success || !createJson.id) return null;
+
+    let location: string | undefined;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const pollRes = await fetch(`https://api.soundoftext.com/sounds/${createJson.id}`, {
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!pollRes.ok) return null;
+      const pollJson = (await pollRes.json()) as { status?: string; location?: string };
+      if (pollJson.status === 'Done' && pollJson.location) {
+        location = pollJson.location;
+        break;
+      }
+      if (pollJson.status === 'Error') return null;
+      await new Promise((r) => setTimeout(r, 350));
+    }
+
+    if (!location) return null;
+    const audioRes = await fetch(location, { signal: AbortSignal.timeout(9000) });
+    if (!audioRes.ok) return null;
+    const buf = Buffer.from(await audioRes.arrayBuffer());
+    return buf.length > 256 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function synthesizeSoundOfTextMp3Buffer(
+  text: string,
+  language: string
+): Promise<Buffer | null> {
+  const voiceCode = SOUND_OF_TEXT_VOICES[language];
+  if (!voiceCode) return null;
+  const chunks = splitSpeechChunks(text, 175, 40);
+  if (chunks.length === 0) return null;
+
+  const buffers: Buffer[] = [];
+  for (const chunk of chunks) {
+    const part = await fetchSingleSoundOfTextMp3(chunk, voiceCode);
+    if (!part) return null;
+    buffers.push(part);
+  }
+  return buffers.length > 0 ? concatMp3Chunks(buffers) : null;
+}
+
+export const YOUDAO_LANG_PARAMS: Record<string, string> = {
+  'en-US': 'type=2',
+  'en-GB': 'type=1',
+  'ja-JP': 'le=jap',
+  'ko-KR': 'le=ko',
+  'fr-FR': 'le=fr',
+  'es-ES': 'le=es',
+  'de-DE': 'le=de',
+  'ar-XA': 'le=ar',
+};
+
+async function fetchSingleYoudaoMp3(chunk: string, langParam: string): Promise<Buffer | null> {
+  const url = `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(chunk)}&${langParam}`;
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('text/') || ct.includes('json')) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > 256 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSingleCyzonWav(chunk: string): Promise<Buffer | null> {
+  const url = `https://tts.cyzon.us/tts?text=${encodeURIComponent(chunk)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'VocalWave-Studio/1.0' },
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('text/') || ct.includes('json')) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > 64 && buf.toString('ascii', 0, 4) === 'RIFF' ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function synthesizeBackupDAudioBuffer(
+  text: string,
+  language: string
+): Promise<{ buffer: Buffer; mimeType: 'audio/mpeg' | 'audio/wav' } | null> {
+  const chunks = splitSpeechChunks(text, 175, 40);
+  if (chunks.length === 0) return null;
+
+  const youdaoParam = YOUDAO_LANG_PARAMS[language];
+  if (youdaoParam) {
+    const mp3Buffers: Buffer[] = [];
+    let failed = false;
+    for (const chunk of chunks) {
+      const part = await fetchSingleYoudaoMp3(chunk, youdaoParam);
+      if (!part) {
+        failed = true;
+        break;
+      }
+      mp3Buffers.push(part);
+    }
+    if (!failed && mp3Buffers.length > 0) {
+      return { buffer: concatMp3Chunks(mp3Buffers), mimeType: 'audio/mpeg' };
+    }
+  }
+
+  if (language === 'en-US' || language === 'en-GB') {
+    const wavBuffers: Buffer[] = [];
+    for (const chunk of chunks) {
+      const part = await fetchSingleCyzonWav(chunk);
+      if (!part) return null;
+      wavBuffers.push(part);
+    }
+    const merged = concatWavBuffers(wavBuffers);
+    if (merged) {
+      return { buffer: merged, mimeType: 'audio/wav' };
+    }
+  }
+
+  return null;
+}
+
 export interface ServerlessDialogueTurn {
   speaker: 'Elena' | 'Marcus';
   line: string;
@@ -629,6 +843,15 @@ export async function synthesizeDialogueFallbackMp3Buffer(
     let part = await synthesizeWeilnetMp3Buffer(turn.line, language, voice);
     if (!part) {
       part = await synthesizeGoogleTranslateMp3Buffer(turn.line, language);
+    }
+    if (!part) {
+      part = await synthesizeSoundOfTextMp3Buffer(turn.line, language);
+    }
+    if (!part) {
+      const backupD = await synthesizeBackupDAudioBuffer(turn.line, language);
+      if (backupD?.mimeType === 'audio/mpeg') {
+        part = backupD.buffer;
+      }
     }
     if (!part) return null;
     buffers.push(part);

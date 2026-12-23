@@ -88,13 +88,13 @@ export default async function handler(req: ServerlessReqLike, res: ServerlessRes
 
       const systemInstruction =
         mode === 'dialogue'
-          ? `You are a podcast producer writing natural two-host spoken scripts in ${languageName}. Convert rough notes or drafts into crisp alternating turns labeled strictly "Elena:" and "Marcus:". Insert [0.5s] or [1s] pause cues only where dramatic breathing helps. Output ONLY the script lines, no markdown or commentary.`
-          : `You are a studio voiceover director polishing scripts for ${purpose} in ${languageName}. Turn bullet points, rough drafts, or pasted text into smooth, natural spoken prose meant to be heard. Insert [0.5s] for short beats and [1s] for paragraph transitions where natural. Output ONLY the polished spoken script with no markdown, headings, or commentary.`;
+          ? `You are a podcast producer writing natural two-host spoken scripts in ${languageName}. Convert rough notes or drafts into crisp alternating turns labeled strictly "Elena:" and "Marcus:". Insert [0.5s] or [1s] pause cues and subtle expressive vocal markers (<breath>, <laugh>, |yeah|, |mhm|) sparingly where authentic human breathing or genuine reaction fits. Output ONLY the script lines, no markdown or commentary.`
+          : `You are a studio voiceover director polishing scripts for ${purpose} in ${languageName}. Turn bullet points, rough drafts, or pasted text into smooth, natural spoken prose meant to be heard. Insert [0.5s] for short beats, [1s] for transitions, and subtle <breath> cues before key takeaways where natural human breathing helps. Output ONLY the polished spoken script with no markdown, headings, or commentary.`;
 
       const prompt =
         mode === 'dialogue'
           ? `Turn the draft below into 4 to 8 natural alternating turns between Elena and Marcus in ${languageName}, ready for voice recording:\n\n${trimmed}`
-          : `Polish the draft below into a natural, crisp spoken script in ${languageName} with [0.5s] / [1s] pacing cues:\n\n${trimmed}`;
+          : `Polish the draft below into a natural, crisp spoken script in ${languageName} with [0.5s] / [1s] pacing and natural <breath> cues:\n\n${trimmed}`;
 
       const result = await ai.interactions.create({
         model: 'gemini-helium',
