@@ -10,6 +10,7 @@ import {
 import { GenerationSidebar, type GenerationStepLog } from './components/GenerationSidebar';
 import { Home3DLanding } from './components/Home3DLanding';
 import { LibraryView } from './components/LibraryView';
+import { OverallStatsMini } from './components/OverallStats';
 import { NotFoundPage } from './components/NotFoundPage';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { VideoVoiceoverStudio } from './components/VideoVoiceoverStudio';
@@ -42,6 +43,7 @@ import {
   type UserPrefs,
 } from './lib/offlineDb';
 import {
+  getInitialGlobalStats,
   recordUniqueUserEntry,
   recordVoiceGenerated,
   subscribeToGlobalStats,
@@ -86,7 +88,7 @@ const ROUTE_PATHS: Record<AppView, string> = {
 
 const ROUTE_SEO: Record<AppView, { title: string; description: string }> = {
   home: {
-    title: 'VocalWave — Interactive 3D AI Voice & Video Studio',
+    title: 'VocalWave — AI Voice Studio',
     description:
       'Explore VocalWave in interactive 3D: expressive AI voice synthesis, multi-provider failover, and timeline-synced video voiceovers.',
   },
@@ -190,12 +192,9 @@ export default function App() {
   });
   const [playlists, setPlaylists] = useState<SavedOfflinePlaylist[]>([]);
   const [totalOfflineBytes, setTotalOfflineBytes] = useState(0);
-  const [globalStats, setGlobalStats] = useState<GlobalVocalWaveStats>({
-    totalUsers: 0,
-    totalVoices: 0,
-    loading: true,
-    error: false,
-  });
+  const [globalStats, setGlobalStats] = useState<GlobalVocalWaveStats>(() =>
+    getInitialGlobalStats()
+  );
 
   const [prefs, setPrefs] = useState<UserPrefs>(() => initialPrefs);
 
@@ -576,14 +575,51 @@ export default function App() {
     }, 150);
   };
 
-  const handleSkipBy = (deltaSec: number) => {
-    const el = audioRef.current;
-    if (!el || !currentTrack) return;
-    const maxDur = el.duration || currentTrack.durationSec || 0;
-    const next = Math.max(0, Math.min(maxDur, el.currentTime + deltaSec));
-    el.currentTime = next;
-    setCurrentTime(next);
-  };
+  const handleSkipBy = useCallback(
+    (deltaSec: number) => {
+      const el = audioRef.current;
+      if (!el || !currentTrack) return;
+      const maxDur = el.duration || currentTrack.durationSec || 0;
+      const next = Math.max(0, Math.min(maxDur, el.currentTime + deltaSec));
+      el.currentTime = next;
+      setCurrentTime(next);
+    },
+    [currentTrack]
+  );
+
+  // Global keyboard playback shortcuts (Space: play/pause, Arrows: seek -5s/+5s)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (!currentTrack || !onboarding.completed) return;
+
+      if (e.code === 'Space') {
+        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSkipBy(-5);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSkipBy(5);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentTrack, onboarding.completed, handleTogglePlay, handleSkipBy]);
 
   // Multi-Provider Failover Voice Generation wired to Right-Side Sidebar
   const handleGenerateVoice = async (payload: StudioGeneratePayload) => {
@@ -901,7 +937,7 @@ export default function App() {
           isHome3D ? 'bg-[#070709]/92' : 'vw-glass-subtle'
         }`}
       >
-        <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="flex h-full w-full items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           {/* Left: Animated Brand Logo */}
           <a
             href="/"
@@ -1046,9 +1082,15 @@ export default function App() {
         className={
           isHome3D
             ? 'flex-1'
-            : 'flex-1 w-full max-w-6xl mx-auto px-4 @[640px]:px-6 pt-6 @[640px]:pt-8 pb-6'
+            : 'flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 @[640px]:pt-6 pb-6'
         }
       >
+        {!isHome3D && (
+          <div className="mb-5">
+            <OverallStatsMini stats={globalStats} />
+          </div>
+        )}
+
         {activeView === 'home' && (
           <Home3DLanding
             trackCount={tracks.length}
@@ -1130,7 +1172,7 @@ export default function App() {
       </main>
 
       {/* Clean Footer Bar with bottom clearance for FloatingPlayer */}
-      <footer className="relative z-10 mx-auto w-full max-w-6xl px-4 @[640px]:px-6 pt-8 pb-36">
+      <footer className="relative z-10 w-full px-4 sm:px-6 lg:px-8 pt-8 pb-36">
         <div className="flex flex-col @[640px]:flex-row @[640px]:items-center justify-between gap-4 border-t border-white/12 pt-6 text-xs text-[#a1a1aa]">
           <p>
             VocalWave Studio ·{' '}

@@ -32,7 +32,7 @@ export function VoicesDirectoryView({
   }, [genderFilter, query]);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#27272a] pb-5">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
@@ -77,7 +77,7 @@ export function VoicesDirectoryView({
           No voices match that filter.
         </div>
       ) : (
-        <div className="grid grid-cols-1 @[680px]:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 @[680px]:grid-cols-2 @[1020px]:grid-cols-3 @[1400px]:grid-cols-4 gap-4">
           {filtered.map((voice) => {
             const isPlaying = playingDemoVoiceId === voice.id;
             return (

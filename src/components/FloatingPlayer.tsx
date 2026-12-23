@@ -332,7 +332,7 @@ export function FloatingPlayer({
       role="region"
       aria-label="Persistent audio player"
       data-docked-offset={dockedRightPx}
-      className={`@container absolute bottom-3 inset-x-3 sm:inset-x-5 z-40 mx-auto max-w-6xl rounded-2xl px-4 py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
+      className={`@container absolute bottom-3 inset-x-3 sm:inset-x-5 lg:inset-x-6 z-40 rounded-2xl px-4 py-2.5 transition-[box-shadow,background-color] duration-200 ${glassSurfaceClass}`}
     >
       {/* Integrated Live Word-by-Word Highlighted Caption Strip */}
       {showLiveCaption && (
@@ -427,15 +427,18 @@ export function FloatingPlayer({
 
         {/* Center: Controls & Scrubbing Progress Bar */}
         <div className="flex flex-col gap-1.5 min-w-0">
-          <div className="flex items-center justify-center gap-3">
+          <div className="flex items-center justify-center gap-2.5">
             <button
               type="button"
               disabled={!track}
               onClick={() => onSkipBy(-5)}
-              title="Back 5s"
+              title="Back 5s (←)"
               aria-label="Skip back 5 seconds"
-              className="flex size-8 items-center justify-center rounded-full text-[#a1a1aa] hover:text-white disabled:opacity-35 transition-colors"
+              className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-[#a1a1aa] hover:text-white disabled:opacity-35 transition-colors"
             >
+              <kbd className="hidden @[900px]:inline-flex items-center rounded border border-white/15 bg-white/[0.04] px-1 py-0.5 font-mono text-[9px] text-zinc-400">
+                ←
+              </kbd>
               <RotateCcw className="size-4" />
             </button>
 
@@ -443,6 +446,7 @@ export function FloatingPlayer({
               type="button"
               disabled={!track}
               onClick={onTogglePlay}
+              title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
               aria-label={isPlaying ? 'Pause' : 'Play'}
               className="flex size-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-35 transition-transform"
             >
@@ -457,12 +461,19 @@ export function FloatingPlayer({
               type="button"
               disabled={!track}
               onClick={() => onSkipBy(5)}
-              title="Forward 5s"
+              title="Forward 5s (→)"
               aria-label="Skip forward 5 seconds"
-              className="flex size-8 items-center justify-center rounded-full text-[#a1a1aa] hover:text-white disabled:opacity-35 transition-colors"
+              className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-[#a1a1aa] hover:text-white disabled:opacity-35 transition-colors"
             >
               <RotateCw className="size-4" />
+              <kbd className="hidden @[900px]:inline-flex items-center rounded border border-white/15 bg-white/[0.04] px-1 py-0.5 font-mono text-[9px] text-zinc-400">
+                →
+              </kbd>
             </button>
+
+            <kbd className="hidden @[900px]:inline-flex items-center rounded border border-white/15 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400 ml-1">
+              Space
+            </kbd>
           </div>
 
           <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-[#a1a1aa]">

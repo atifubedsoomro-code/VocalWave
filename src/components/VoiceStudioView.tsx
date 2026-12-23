@@ -1,10 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Eraser,
+  Highlighter,
   Mic,
   Pause,
   Play,
@@ -30,8 +36,25 @@ import {
   playBackgroundSoundDemo,
   stopBackgroundSoundDemo,
 } from '../lib/ambientDemoPlayer';
+import { renderProcessedAudioBlob } from '../lib/audioExportProcessor';
+import { triggerBlobDownload } from '../lib/exportUtils';
 import type { UserPrefs } from '../lib/offlineDb';
-import { polishScriptWithAi } from '../services/ttsRouter';
+import {
+  applyPronunciationRules,
+  cleanPastedScript,
+  loadCustomPresets,
+  loadPronunciations,
+  saveCustomPresets,
+  savePronunciations,
+  splitScriptIntoChapters,
+  type CustomStudioPreset,
+  type PronunciationRule,
+} from '../lib/studioExtras';
+import {
+  generateSpeechWithRouter,
+  polishScriptWithAi,
+  revokeManagedAudioUrl,
+} from '../services/ttsRouter';
 import type {
   BackgroundSound,
   DeliveryStyle,
@@ -43,6 +66,7 @@ import type {
 } from '../types/briefing';
 import { LoadingWaveInline } from './LoadingWave';
 import { SplitActionButton } from './StudioButtons';
+import { StudioLiveRail, type BlueprintRow } from './StudioLiveRail';
 import { toast } from './liquid-glass/glass-toast';
 
 export interface StudioGeneratePayload {
@@ -207,6 +231,25 @@ export function VoiceStudioView({
     'All' | 'Studio & Music' | 'Nature & Weather' | 'Urban & Foley' | 'Cinematic & Sci-Fi'
   >('All');
 
+  // Power Tools: Custom Presets, Pronunciation Dictionary, Test Line Preview, Batch ZIP
+  const [customPresets, setCustomPresets] = useState<CustomStudioPreset[]>(() =>
+    loadCustomPresets()
+  );
+  const [pronunciations, setPronunciations] = useState<PronunciationRule[]>(() =>
+    loadPronunciations()
+  );
+  const [dictOpen, setDictOpen] = useState(false);
+  const [newFind, setNewFind] = useState('');
+  const [newReplace, setNewReplace] = useState('');
+
+  const [isTestingLine, setIsTestingLine] = useState(false);
+  const [testLineUrl, setTestLineUrl] = useState<string | null>(null);
+  const [testLinePlaying, setTestLinePlaying] = useState(false);
+  const testAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [isBatchExporting, setIsBatchExporting] = useState(false);
+  const [batchProgressLabel, setBatchProgressLabel] = useState('');
+
   useEffect(() => {
     if (initialVoiceId) {
       setVoiceId(initialVoiceId);
@@ -216,10 +259,19 @@ export function VoiceStudioView({
   }, [initialVoiceId]);
 
   useEffect(() => {
+    saveCustomPresets(customPresets);
+  }, [customPresets]);
+
+  useEffect(() => {
+    savePronunciations(pronunciations);
+  }, [pronunciations]);
+
+  useEffect(() => {
     return () => {
       stopBackgroundSoundDemo();
+      if (testLineUrl) revokeManagedAudioUrl(testLineUrl);
     };
-  }, []);
+  }, [testLineUrl]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectedVoice = VOICE_CATALOG.find((v) => v.id === voiceId) || VOICE_CATALOG[0];
@@ -240,6 +292,26 @@ export function VoiceStudioView({
   const wordCount = activeTextForStats.trim()
     ? activeTextForStats.trim().split(/\s+/).length
     : 0;
+  const pauseCount = useMemo(() => {
+    const matches = activeTextForStats.match(/\[\d+(?:\.\d+)?s\]/gi);
+    return matches ? matches.length : 0;
+  }, [activeTextForStats]);
+  const pronunciationPreview = useMemo(
+    () => applyPronunciationRules(activeTextForStats, pronunciations),
+    [activeTextForStats, pronunciations]
+  );
+  const chapters = useMemo(
+    () =>
+      splitScriptIntoChapters(
+        studioMode === 'dialogue'
+          ? dialogueTurns
+              .filter((t) => t.line.trim().length > 0)
+              .map((t) => t.line.trim())
+              .join('\n\n')
+          : scriptText
+      ),
+    [studioMode, dialogueTurns, scriptText]
+  );
   const estSeconds = Math.max(1, Math.round(wordCount / Math.max(0.5, speed) / 2.4));
   const hasValidContent =
     studioMode === 'dialogue'
@@ -357,6 +429,94 @@ export function VoiceStudioView({
     });
   };
 
+  const handleWrapEmphasis = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? scriptText.length;
+    const end = el.selectionEnd ?? scriptText.length;
+    const selected = scriptText.slice(start, end).trim();
+    if (!selected) {
+      toast('Select a word or phrase first to emphasize it');
+      return;
+    }
+    const emphasized = selected === selected.toUpperCase() ? selected : selected.toUpperCase();
+    const replacement = `${emphasized}`;
+    const next = `${scriptText.slice(0, start)}${replacement}${scriptText.slice(end)}`;
+    setPreviousScript(scriptText);
+    setScriptText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start, start + replacement.length);
+    });
+  };
+
+  const handleCleanText = () => {
+    if (studioMode !== 'solo') return;
+    const cleaned = cleanPastedScript(scriptText);
+    if (cleaned === scriptText.trim()) {
+      toast('Script is already clean');
+      return;
+    }
+    setPreviousScript(scriptText);
+    setScriptText(cleaned);
+    toast.success('Cleaned markdown, bullets, and links');
+  };
+
+  const handleAddPronunciation = () => {
+    const find = newFind.trim();
+    const replace = newReplace.trim();
+    if (!find || !replace) return;
+    setPronunciations((prev) => [
+      { id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, find, replace },
+      ...prev,
+    ]);
+    setNewFind('');
+    setNewReplace('');
+    toast.success(`Added rule: ${find} → ${replace}`);
+  };
+
+  const handleRemovePronunciation = (id: string) => {
+    setPronunciations((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const handleSavePreset = (name: string) => {
+    const preset: CustomStudioPreset = {
+      id: `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      voiceId,
+      secondaryVoiceId,
+      language,
+      deliveryStyle,
+      emotion,
+      stability,
+      speed,
+      pitch,
+      backgroundSound,
+      backgroundVolume,
+      createdAt: Date.now(),
+    };
+    setCustomPresets((prev) => [preset, ...prev].slice(0, 20));
+    toast.success(`Saved preset "${name}"`);
+  };
+
+  const handleApplyPreset = (preset: CustomStudioPreset) => {
+    setVoiceId(preset.voiceId);
+    setSecondaryVoiceId(preset.secondaryVoiceId);
+    setLanguage(preset.language);
+    setDeliveryStyle(preset.deliveryStyle);
+    setEmotion(preset.emotion);
+    setStability(preset.stability);
+    setSpeed(preset.speed);
+    setPitch(preset.pitch);
+    setBackgroundSound(preset.backgroundSound);
+    setBackgroundVolume(preset.backgroundVolume);
+    toast.success(`Applied "${preset.name}"`);
+  };
+
+  const handleDeletePreset = (id: string) => {
+    setCustomPresets((prev) => prev.filter((p) => p.id !== id));
+  };
+
   const updateTurn = (idx: number, patch: Partial<DialogueTurn>) => {
     setDialogueTurns((prev) => prev.map((t, i) => (i === idx ? { ...t, ...patch } : t)));
   };
@@ -434,7 +594,7 @@ export function VoiceStudioView({
     setStep((s) => (s > 1 ? ((s - 1) as StepNumber) : s));
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = useCallback(() => {
     if (!hasValidContent || isGenerating) {
       setStep(2);
       toast.error('Add your script before generating');
@@ -443,7 +603,14 @@ export function VoiceStudioView({
     stopBackgroundSoundDemo();
     setPlayingBgDemo(null);
 
-    const cleanTurns = dialogueTurns.filter((t) => t.line.trim().length > 0);
+    const cleanTurns = dialogueTurns
+      .filter((t) => t.line.trim().length > 0)
+      .map((t) => ({
+        ...t,
+        line: applyPronunciationRules(t.line.trim(), pronunciations).text,
+      }));
+    const processedScript = applyPronunciationRules(scriptText, pronunciations).text;
+
     const finalTitle =
       title.trim() ||
       (studioMode === 'dialogue'
@@ -455,8 +622,8 @@ export function VoiceStudioView({
       title: finalTitle,
       text:
         studioMode === 'dialogue'
-          ? cleanTurns.map((t) => `${t.speaker}: ${t.line.trim()}`).join('\n\n')
-          : scriptText,
+          ? cleanTurns.map((t) => `${t.speaker}: ${t.line}`).join('\n\n')
+          : processedScript,
       turns: studioMode === 'dialogue' ? cleanTurns : undefined,
       voiceId,
       secondaryVoiceId: studioMode === 'dialogue' ? secondaryVoiceId : undefined,
@@ -470,10 +637,212 @@ export function VoiceStudioView({
       backgroundSound,
       backgroundVolume,
     });
+  }, [
+    hasValidContent,
+    isGenerating,
+    dialogueTurns,
+    pronunciations,
+    scriptText,
+    title,
+    studioMode,
+    selectedVoice.name,
+    selectedCoHost.name,
+    selectedPreset.category,
+    onGenerate,
+    voiceId,
+    secondaryVoiceId,
+    language,
+    purpose,
+    deliveryStyle,
+    emotion,
+    stability,
+    speed,
+    pitch,
+    backgroundSound,
+    backgroundVolume,
+  ]);
+
+  // Cmd/Ctrl + Enter shortcut to trigger voice generation anywhere in the studio
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        if (!hasValidContent || isGenerating) return;
+        e.preventDefault();
+        handleSubmit();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasValidContent, isGenerating, handleSubmit]);
+
+  const handleTestLine = async () => {
+    if (isTestingLine || isGenerating || isBatchExporting) return;
+    const rawCandidate =
+      studioMode === 'dialogue'
+        ? dialogueTurns.find((t) => t.line.trim().length > 0)?.line || selectedVoice.sampleLine
+        : scriptText.trim() || selectedVoice.sampleLine;
+    const firstSentence =
+      rawCandidate.match(/[^.!?]+[.!?]?/)?.[0]?.trim().slice(0, 150) || selectedVoice.sampleLine;
+    const finalLine = applyPronunciationRules(firstSentence, pronunciations).text;
+
+    setIsTestingLine(true);
+    try {
+      const result = await generateSpeechWithRouter({
+        text: finalLine,
+        voiceId,
+        language,
+        deliveryStyle,
+        emotion,
+        stability,
+        speed,
+        pitch,
+        backgroundSound,
+        backgroundVolume,
+        globalTimeoutMs: 45000,
+      });
+
+      if (result.audioUrl) {
+        if (testLineUrl) revokeManagedAudioUrl(testLineUrl);
+        setTestLineUrl(result.audioUrl);
+        setTestLinePlaying(true);
+        requestAnimationFrame(() => {
+          const el = testAudioRef.current;
+          if (el) {
+            el.src = result.audioUrl!;
+            el.currentTime = 0;
+            void el.play().catch(() => setTestLinePlaying(false));
+          }
+        });
+        toast.success('Test line ready');
+      } else {
+        toast('Test line played via browser voice');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Test line preview failed');
+    } finally {
+      setIsTestingLine(false);
+    }
   };
 
+  const handleToggleTestLinePlay = () => {
+    const el = testAudioRef.current;
+    if (!el || !testLineUrl) return;
+    if (!el.paused) {
+      el.pause();
+      setTestLinePlaying(false);
+    } else {
+      void el.play().then(() => setTestLinePlaying(true)).catch(() => setTestLinePlaying(false));
+    }
+  };
+
+  const handleBatchExportZip = async () => {
+    if (chapters.length === 0 || isBatchExporting || isGenerating) return;
+    setIsBatchExporting(true);
+    setBatchProgressLabel(`0 / ${chapters.length}`);
+
+    try {
+      const zip = new JSZip();
+      for (let i = 0; i < chapters.length; i++) {
+        const chapter = chapters[i];
+        setBatchProgressLabel(`${i + 1} / ${chapters.length}`);
+        const text = applyPronunciationRules(chapter.text, pronunciations).text;
+        const result = await generateSpeechWithRouter({
+          text,
+          voiceId,
+          language,
+          deliveryStyle,
+          emotion,
+          stability,
+          speed,
+          pitch,
+          backgroundSound,
+          backgroundVolume,
+          globalTimeoutMs: 60000,
+        });
+        if (!result.blob || result.usedBrowserFallback) {
+          throw new Error(`Chapter ${i + 1} fell back to browser speech (ZIP needs downloadable audio).`);
+        }
+        if (result.audioUrl) revokeManagedAudioUrl(result.audioUrl);
+
+        const mp3Blob = await renderProcessedAudioBlob(result.blob, {
+          format: 'mp3',
+          speed,
+          pitch,
+          mp3Kbps: 128,
+        });
+        const safeSlug = chapter.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 32);
+        const filename = `${String(chapter.index).padStart(2, '0')}-${safeSlug || 'chapter'}.mp3`;
+        zip.file(filename, mp3Blob);
+      }
+
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const baseTitle = (title.trim() || selectedVoice.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      triggerBlobDownload(zipBlob, `vocalwave-${baseTitle || 'chapters'}.zip`);
+      toast.success(`Exported ${chapters.length} MP3 chapters in ZIP`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Batch ZIP export failed');
+    } finally {
+      setIsBatchExporting(false);
+      setBatchProgressLabel('');
+    }
+  };
+
+  const blueprintRows: BlueprintRow[] = [
+    {
+      stepNum: 1,
+      label: 'Project',
+      value: `${title.trim() || selectedPreset.label} · ${studioMode === 'dialogue' ? 'Dialogue' : 'Solo'}`,
+    },
+    {
+      stepNum: 2,
+      label: 'Script',
+      value:
+        studioMode === 'dialogue'
+          ? `${dialogueTurns.length} turns · ${wordCount}w`
+          : `${wordCount} words · ${chapters.length} ch`,
+    },
+    {
+      stepNum: 3,
+      label: 'Voice',
+      value:
+        studioMode === 'dialogue'
+          ? `${selectedVoice.name} & ${selectedCoHost.name}`
+          : `${selectedVoice.name} · ${selectedLanguage.label}`,
+    },
+    {
+      stepNum: 4,
+      label: 'Tone',
+      value: `${EMOTION_OPTIONS.find((e) => e.value === emotion)?.label || emotion} · ${DELIVERY_STYLE_OPTIONS.find((d) => d.value === deliveryStyle)?.label || deliveryStyle}`,
+    },
+    {
+      stepNum: 5,
+      label: 'Ambience',
+      value: backgroundSound === 'none' ? 'Pure Voice' : `${selectedBg.label} (${backgroundVolume}%)`,
+    },
+    {
+      stepNum: 6,
+      label: 'Mastering',
+      value: `${stability}% · ${speed.toFixed(2)}x · ${pitch > 0 ? `+${pitch}` : pitch}st`,
+    },
+  ];
+
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
+      <audio
+        ref={testAudioRef}
+        preload="auto"
+        onEnded={() => setTestLinePlaying(false)}
+        onPause={() => setTestLinePlaying(false)}
+        onPlay={() => setTestLinePlaying(true)}
+      />
+
       {/* Focused Header (No links to other tabs) */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
@@ -494,10 +863,11 @@ export function VoiceStudioView({
         </div>
       </header>
 
-      {/* Main Categorized 6-Step Wizard Container */}
+      {/* Full-Width Split-Screen Studio: 6-Step Wizard (Left) + Sticky Live Blueprint Rail (Right) */}
+      <div className="grid grid-cols-1 @[1020px]:grid-cols-[minmax(0,1fr)_350px] @[1360px]:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
       <section
         aria-label="Step-by-step voice generator"
-        className="vw-glass rounded-2xl overflow-hidden"
+        className="vw-glass rounded-2xl overflow-hidden min-w-0"
       >
         {/* Top Progress Rail */}
         <div className="h-1 w-full bg-white/[0.06]">
@@ -688,6 +1058,24 @@ export function VoiceStudioView({
                       >
                         + 1s pause
                       </button>
+                      <button
+                        type="button"
+                        onClick={handleWrapEmphasis}
+                        title="Capitalize selected text for vocal emphasis"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:border-white/40 transition-colors"
+                      >
+                        <Highlighter className="size-3" />
+                        Emphasis
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCleanText}
+                        title="Strip markdown, bullets, and URLs from pasted text"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:border-white/40 transition-colors"
+                      >
+                        <Eraser className="size-3" />
+                        Clean Text
+                      </button>
                     </>
                   )}
 
@@ -831,6 +1219,95 @@ export function VoiceStudioView({
                   </div>
                 </div>
               )}
+
+              {/* Persistent Pronunciation Overrides Dictionary */}
+              <div className="rounded-xl border border-[#27272a] bg-[#09090b] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setDictOpen((o) => !o)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-2 text-xs">
+                    <BookOpen className="size-3.5 text-zinc-300" />
+                    <span className="font-semibold text-white">Pronunciation Dictionary</span>
+                    <span className="font-mono text-[11px] text-[#a1a1aa]">
+                      {pronunciations.length} rule{pronunciations.length === 1 ? '' : 's'}
+                      {pronunciationPreview.replacedCount > 0
+                        ? ` · ${pronunciationPreview.replacedCount} match${pronunciationPreview.replacedCount === 1 ? '' : 'es'} active`
+                        : ''}
+                    </span>
+                  </div>
+                  {dictOpen ? (
+                    <ChevronUp className="size-4 text-[#a1a1aa]" />
+                  ) : (
+                    <ChevronDown className="size-4 text-[#a1a1aa]" />
+                  )}
+                </button>
+
+                {dictOpen && (
+                  <div className="border-t border-white/10 p-4 space-y-3">
+                    <p className="text-[11px] text-[#a1a1aa]">
+                      Automatically replace brand names or acronyms with phonetic spellings before Test Line preview, ZIP export, and voice generation. Use <span className="font-mono text-zinc-300">---</span> on its own line to split chapters for ZIP export.
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={newFind}
+                        onChange={(e) => setNewFind(e.target.value)}
+                        placeholder="Word (e.g. VocalWave)"
+                        aria-label="Word to replace"
+                        className="flex-1 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+                      />
+                      <input
+                        type="text"
+                        value={newReplace}
+                        onChange={(e) => setNewReplace(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddPronunciation();
+                          }
+                        }}
+                        placeholder="Pronounce as (e.g. Voh-kuhl Wave)"
+                        aria-label="Phonetic replacement"
+                        className="flex-1 rounded-lg border border-[#27272a] bg-[#121215] px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-white/40"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newFind.trim() || !newReplace.trim()}
+                        onClick={handleAddPronunciation}
+                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-white px-3.5 py-2 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 shrink-0"
+                      >
+                        <Plus className="size-3.5" />
+                        Add Rule
+                      </button>
+                    </div>
+
+                    {pronunciations.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {pronunciations.map((rule) => (
+                          <span
+                            key={rule.id}
+                            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-zinc-200"
+                          >
+                            <span className="font-medium text-white">{rule.find}</span>
+                            <span className="text-zinc-500">→</span>
+                            <span className="font-mono text-zinc-300">{rule.replace}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePronunciation(rule.id)}
+                              aria-label={`Remove rule for ${rule.find}`}
+                              className="text-zinc-500 hover:text-red-300"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -894,7 +1371,7 @@ export function VoiceStudioView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 @sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 @sm:grid-cols-2 @[1120px]:grid-cols-3 gap-3">
                   {filteredVoices.map((voice) => {
                     const isPlaying = playingDemoVoiceId === voice.id;
                     const isHostA = voiceId === voice.id;
@@ -1179,7 +1656,7 @@ export function VoiceStudioView({
                   </div>
                 </div>
 
-                <div className="cadence-scroll grid max-h-[340px] grid-cols-1 @sm:grid-cols-2 gap-2.5 overflow-y-auto pr-1">
+                <div className="cadence-scroll grid max-h-[380px] grid-cols-1 @sm:grid-cols-2 @[1180px]:grid-cols-3 gap-2.5 overflow-y-auto pr-1">
                   {BACKGROUND_SOUND_OPTIONS.filter(
                     (b) =>
                       b.value !== 'none' &&
@@ -1442,6 +1919,34 @@ export function VoiceStudioView({
           </div>
         </div>
       </section>
+
+      <StudioLiveRail
+        rows={blueprintRows}
+        activeStep={step}
+        wordCount={wordCount}
+        pauseCount={pauseCount}
+        estSeconds={estSeconds}
+        pronunciationMatchCount={pronunciationPreview.replacedCount}
+        pronunciationRuleCount={pronunciations.length}
+        chapterCount={chapters.length}
+        hasValidContent={hasValidContent}
+        isGenerating={isGenerating}
+        isTestingLine={isTestingLine}
+        testLineUrl={testLineUrl}
+        testLinePlaying={testLinePlaying}
+        isBatchExporting={isBatchExporting}
+        batchProgressLabel={batchProgressLabel}
+        customPresets={customPresets}
+        onJumpToStep={(target) => setStep(target)}
+        onTestLine={handleTestLine}
+        onToggleTestLinePlay={handleToggleTestLinePlay}
+        onBatchExportZip={handleBatchExportZip}
+        onSavePreset={handleSavePreset}
+        onApplyPreset={handleApplyPreset}
+        onDeletePreset={handleDeletePreset}
+        onGenerate={handleSubmit}
+      />
+      </div>
     </div>
   );
 }

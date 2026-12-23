@@ -466,7 +466,7 @@ export function VideoVoiceoverStudio({ libraryTracks }: VideoVoiceoverStudioProp
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="flex w-full flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold text-white">
